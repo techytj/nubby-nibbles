@@ -26,12 +26,13 @@ Grab the file for your system from the
 | Debian / Ubuntu | `nubby-nibbles_<version>_amd64.deb` | `sudo apt install ./nubby-nibbles_*_amd64.deb` |
 | Fedora | `nubby-nibbles-<version>-1.*.x86_64.rpm` | `sudo dnf install ./nubby-nibbles-*.rpm` |
 | Arch | `nubby-nibbles-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./nubby-nibbles-*.pkg.tar.zst` |
-| Windows 10 / 11 | `NubbyNibbles-<version>-windows-x64.zip` | Unzip it anywhere and run `NubbyNibbles.exe` |
+| Windows 10 / 11 (installer) | `NubbyNibbles-<version>-windows-x64-setup.exe` | Run it; no administrator rights needed. Adds a Start menu shortcut and can be removed from Settings → Apps |
+| Windows 10 / 11 (portable) | `NubbyNibbles-<version>-windows-x64.zip` | Unzip it anywhere and run `NubbyNibbles.exe` |
 
 On Linux the game appears in your app menu as **Nubby Nibbles**, or run
 `nubby-nibbles` from a terminal.
 
-The Windows build isn't code-signed, so SmartScreen may warn you the first
+The Windows builds aren't code-signed, so SmartScreen may warn you the first
 time. Choose **More info → Run anyway**.
 
 Keep the whole `NubbyNibbles` folder together. Its `mesa` folder holds a

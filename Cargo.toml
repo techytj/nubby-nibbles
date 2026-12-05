@@ -1,6 +1,6 @@
 [package]
 name = "neon-chomp"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "Nubby Nibbles: a neon maze-chase arcade game with classic and random mazes"
 license = "MIT"

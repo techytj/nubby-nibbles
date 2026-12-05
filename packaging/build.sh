@@ -83,7 +83,7 @@ arch)
   chown -R root:root "$out"
   ;;
 windows)
-  dnf install -y -q rust cargo rust-std-static-x86_64-pc-windows-gnu mingw64-gcc mingw64-winpthreads-static zip curl >/dev/null
+  dnf install -y -q rust cargo rust-std-static-x86_64-pc-windows-gnu mingw64-gcc mingw64-winpthreads-static mingw32-nsis zip curl >/dev/null
   dnf install -y -q 7zip >/dev/null 2>&1 || dnf install -y -q p7zip p7zip-plugins >/dev/null
   export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
   cargo build --release --locked --target x86_64-pc-windows-gnu
@@ -106,6 +106,10 @@ windows)
   rm -f "$mesa_7z"
   rm -f "$out/NubbyNibbles-$version-windows-x64.zip"
   (cd "$(dirname "$pkg")" && zip -qr "$out/NubbyNibbles-$version-windows-x64.zip" NubbyNibbles)
+  # installer (per-user, no admin prompt): Start menu + optional desktop shortcut
+  rm -f "$out/NubbyNibbles-$version-windows-x64-setup.exe"
+  makensis -V2 -DVERSION="$version" -DSRC="$pkg" -DART="$root/packaging" \
+    -DOUTFILE="$out/NubbyNibbles-$version-windows-x64-setup.exe" packaging/windows/installer.nsi
   ;;
 *)
   echo "unknown target: $target" >&2
