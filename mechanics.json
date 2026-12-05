@@ -1,0 +1,586 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "base speed (100%)",
+      "group": "movement",
+      "value": 9.47,
+      "estimated": true,
+      "unit": "tiles/s"
+    },
+    {
+      "name": "hero speed level 1",
+      "group": "movement",
+      "value": 0.8,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "hero speed levels 2-4",
+      "group": "movement",
+      "value": 0.9,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "hero speed levels 5-20",
+      "group": "movement",
+      "value": 1.0,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "hero speed level 21+",
+      "group": "movement",
+      "value": 0.9,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "chaser speed level 1",
+      "group": "movement",
+      "value": 0.75,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "chaser speed levels 2-4",
+      "group": "movement",
+      "value": 0.85,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "chaser speed level 5+",
+      "group": "movement",
+      "value": 0.95,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "chaser tunnel speed level 1",
+      "group": "movement",
+      "value": 0.4,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "chaser tunnel speed levels 2-4",
+      "group": "movement",
+      "value": 0.45,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "chaser tunnel speed level 5+",
+      "group": "movement",
+      "value": 0.5,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "hero speed while chasers frightened level 1",
+      "group": "movement",
+      "value": 0.9,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "frightened chaser speed level 1",
+      "group": "movement",
+      "value": 0.5,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "frightened chaser speed levels 2-4",
+      "group": "movement",
+      "value": 0.55,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "frightened chaser speed level 5+",
+      "group": "movement",
+      "value": 0.6,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "returning eyes speed",
+      "group": "movement",
+      "value": 1.6,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "pen speed",
+      "group": "movement",
+      "value": 0.45,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "bonus belt speed",
+      "group": "movement",
+      "value": 0.4,
+      "estimated": true,
+      "unit": "x base"
+    },
+    {
+      "name": "stall per dot eaten",
+      "group": "movement",
+      "value": 0.016666666666666666,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "stall per power pellet",
+      "group": "movement",
+      "value": 0.05,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "cornering window",
+      "group": "movement",
+      "value": 0.45,
+      "estimated": true,
+      "unit": "tiles"
+    },
+    {
+      "name": "controls: move",
+      "group": "controls",
+      "value": "arrows / WASD / swipe",
+      "estimated": true
+    },
+    {
+      "name": "controls: start",
+      "group": "controls",
+      "value": "Enter / Space / tap mode",
+      "estimated": true
+    },
+    {
+      "name": "controls: pause",
+      "group": "controls",
+      "value": "P / Esc / pause button",
+      "estimated": true
+    },
+    {
+      "name": "controls: sound",
+      "group": "controls",
+      "value": "M / speaker button",
+      "estimated": true
+    },
+    {
+      "name": "direction input is buffered",
+      "group": "controls",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "dot points",
+      "group": "scoring",
+      "value": 10,
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "power pellet points",
+      "group": "scoring",
+      "value": 50,
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "chaser points 1st/2nd/3rd/4th",
+      "group": "scoring",
+      "value": "200/400/800/1600",
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "bonus points cherry..banana",
+      "group": "scoring",
+      "value": "100/200/500/700/1000/2000/5000",
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "extra life at",
+      "group": "scoring",
+      "value": 10000,
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "starting lives",
+      "group": "lives",
+      "value": 3,
+      "estimated": true
+    },
+    {
+      "name": "bonus belt appears after dots",
+      "group": "bonus",
+      "value": "70 and 170",
+      "estimated": true
+    },
+    {
+      "name": "bonus belt lifetime",
+      "group": "bonus",
+      "value": 10,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "fright time level 1",
+      "group": "timers",
+      "value": 6,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "fright times by level",
+      "group": "timers",
+      "value": "6,5,4,3,2,5,2,2,1,5,2,1,1,3,1,1,0,1,0",
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "fright flashes",
+      "group": "timers",
+      "value": "5 (3 when fright <= 1 s)",
+      "estimated": true
+    },
+    {
+      "name": "flash period",
+      "group": "timers",
+      "value": 0.23333333333333334,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "scatter/chase level 1",
+      "group": "timers",
+      "value": "7,20,7,20,5,20,5,forever",
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "scatter/chase levels 2-4",
+      "group": "timers",
+      "value": "7,20,7,20,5,1033,1/60,forever",
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "scatter/chase level 5+",
+      "group": "timers",
+      "value": "5,20,5,20,5,1037,1/60,forever",
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "eat-chaser pause",
+      "group": "timers",
+      "value": 1.0,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "first READY (with intro tune)",
+      "group": "timers",
+      "value": 4.3,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "READY after death / new level",
+      "group": "timers",
+      "value": 2.0,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "death freeze + animation",
+      "group": "timers",
+      "value": "1.0 + 1.6",
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "level clear flash",
+      "group": "timers",
+      "value": 2.8,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "pen dot limits level 1 (Violet/Frost/Sunny)",
+      "group": "chasers",
+      "value": "0/30/60",
+      "estimated": true
+    },
+    {
+      "name": "pen dot limits level 2",
+      "group": "chasers",
+      "value": "0/0/50",
+      "estimated": true
+    },
+    {
+      "name": "pen release if no dot eaten for",
+      "group": "chasers",
+      "value": "4 s (3 s level 5+)",
+      "estimated": true
+    },
+    {
+      "name": "after a death pen releases at dots",
+      "group": "chasers",
+      "value": "7/17/32",
+      "estimated": true
+    },
+    {
+      "name": "Blaze target",
+      "group": "chasers",
+      "value": "hero tile",
+      "estimated": true
+    },
+    {
+      "name": "Violet target",
+      "group": "chasers",
+      "value": "4 tiles ahead of hero",
+      "estimated": true
+    },
+    {
+      "name": "Frost target",
+      "group": "chasers",
+      "value": "vector from Blaze through 2 tiles ahead of hero, doubled",
+      "estimated": true
+    },
+    {
+      "name": "Sunny target",
+      "group": "chasers",
+      "value": "hero if more than 8 tiles away, else own corner",
+      "estimated": true
+    },
+    {
+      "name": "chasers reverse on mode change and power pellet",
+      "group": "chasers",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "frightened chasers turn at random",
+      "group": "chasers",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "Blaze speed-up level 1",
+      "group": "chasers",
+      "value": "20 dots left: 0.80, 10 dots left: 0.85",
+      "estimated": true
+    },
+    {
+      "name": "modes",
+      "group": "modes",
+      "value": "Classic (4 fixed mazes rotating at levels 1-2, 3-5, 6-9, 10-13, then 3/4 alternating); Random (new maze each level)",
+      "estimated": true
+    },
+    {
+      "name": "maze size",
+      "group": "modes",
+      "value": "28 x 31 tiles, mirrored, no dead ends, 1-2 wrap tunnels (about 4 in 10 have two)",
+      "estimated": true
+    },
+    {
+      "name": "story acts (Classic mode only)",
+      "group": "modes",
+      "value": "after levels 2, 5, 9, 13, 17",
+      "estimated": true
+    },
+    {
+      "name": "story act length",
+      "group": "timers",
+      "value": "12-14 s, skippable with Enter/Space/tap",
+      "estimated": true
+    },
+    {
+      "name": "belts in one level to earn a star trap",
+      "group": "traps",
+      "value": 2,
+      "estimated": true
+    },
+    {
+      "name": "most star traps carried",
+      "group": "traps",
+      "value": 4,
+      "estimated": true
+    },
+    {
+      "name": "star trap chaser points",
+      "group": "traps",
+      "value": 500,
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "drop star trap",
+      "group": "controls",
+      "value": "Space / trap button (dropped on the tile behind the hero)",
+      "estimated": true
+    },
+    {
+      "name": "star trap kills hero on contact",
+      "group": "traps",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "maze routes between top and bottom (any line)",
+      "group": "maze",
+      "value": 4,
+      "estimated": true,
+      "unit": "corridors, minimum"
+    },
+    {
+      "name": "maze links from outer columns to middle (each half)",
+      "group": "maze",
+      "value": 3,
+      "estimated": true,
+      "unit": "corridors, minimum"
+    },
+    {
+      "name": "longest corridor without a turning",
+      "group": "maze",
+      "value": 14,
+      "estimated": true,
+      "unit": "tiles, maximum"
+    },
+    {
+      "name": "maze bends without a junction away from the outer ring",
+      "group": "maze",
+      "value": 4,
+      "estimated": true,
+      "unit": "bends, maximum"
+    },
+    {
+      "name": "controls: new maze (Random mode)",
+      "group": "controls",
+      "value": "N / new-maze button",
+      "estimated": true
+    },
+    {
+      "name": "leaderboard size per mode",
+      "group": "scores",
+      "value": 10,
+      "estimated": true,
+      "unit": "entries"
+    },
+    {
+      "name": "leaderboard initials",
+      "group": "scores",
+      "value": 3,
+      "estimated": true,
+      "unit": "letters"
+    },
+    {
+      "name": "power pill hit length",
+      "group": "sound",
+      "value": 1.35,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "power pill anthem tempo",
+      "group": "sound",
+      "value": 138,
+      "estimated": true,
+      "unit": "beats per minute"
+    },
+    {
+      "name": "power pill anthem loop length",
+      "group": "sound",
+      "value": 6.96,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "chaser hit length",
+      "group": "sound",
+      "value": 0.62,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "all-four award length",
+      "group": "sound",
+      "value": 3.9,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "all-four champion notice time",
+      "group": "sound",
+      "value": 3.2,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "sound test cues",
+      "group": "sound",
+      "value": 16,
+      "estimated": true,
+      "unit": "sounds"
+    },
+    {
+      "name": "sound themes",
+      "group": "sound",
+      "value": 2,
+      "estimated": true,
+      "unit": "themes (arcade, rock)"
+    },
+    {
+      "name": "rock background groove tempo range",
+      "group": "sound",
+      "value": "112-139",
+      "estimated": true,
+      "unit": "beats per minute"
+    },
+    {
+      "name": "controller stick deadzone",
+      "group": "controls",
+      "value": 0.5,
+      "estimated": true,
+      "unit": "fraction of full travel"
+    },
+    {
+      "name": "controller rescan interval",
+      "group": "controls",
+      "value": 30,
+      "estimated": true,
+      "unit": "frames (about 0.5 s)"
+    },
+    {
+      "name": "power pill time added per chaser caught",
+      "group": "timing",
+      "value": 0.5,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "eaten chaser back in maze, average, level 1",
+      "group": "timing",
+      "value": 2.2,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "eaten chaser back in maze, slowest, level 1",
+      "group": "timing",
+      "value": 3.7,
+      "estimated": true,
+      "unit": "s"
+    }
+  ]
+}

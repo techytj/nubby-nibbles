@@ -1,0 +1,129 @@
+# Nubby Nibbles — mechanics sheet
+
+An original maze-chase game played by the classic arcade rules. The hero (Nubby, a cute pastel-mint
+round buddy with big glossy eyes, rosy cheeks and an angled karate headband in the colour of the current level's belt) and the four flame-wisp chasers are original designs. No original game was studied
+(clean room, no target), so **every number below is estimated** from general knowledge of the
+genre. The same values are in `mechanics.json` and in `src/tables.rs`.
+
+## Movement (tiles per second; 100% = 9.47 tiles/s)
+| | Level 1 | Levels 2-4 | Levels 5-20 | 21+ |
+|---|---|---|---|---|
+| Hero | 80% | 90% | 100% | 90% |
+| Hero, chasers frightened | 90% | 95% | 100% | – |
+| Chasers | 75% | 85% | 95% | 95% |
+| Chasers in tunnel | 40% | 45% | 50% | 50% |
+| Frightened chasers | 50% | 55% | 60% | 60% |
+
+- Hero pauses 1/60 s per dot and 3/60 s per power pellet (estimated).
+- Returning eyes 160%, pen movement 45%, bonus belt 40% (estimated).
+- Cornering: a turn is accepted up to 0.45 tile before/after a junction centre and the hero
+  cuts the corner diagonally (estimated). Direction input is buffered.
+
+## Scoring and lives
+Dot 10, power pellet 50, chasers 200/400/800/1600 per pellet, karate belt 100/200/500/700/1000/2000/5000
+(white, yellow, orange, green, blue, brown, black belt by level, in rank order; random from level 8). 3 lives, one extra
+life at 10,000. A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel, wanders and
+leaves (about 10 s). (all estimated)
+
+## Timers
+- Fright time by level: 6,5,4,3,2,5,2,2,1,5,2,1,1,3,1,1,0,1,0 s; 5 flashes (3 if ≤1 s), 14/60 s each.
+- Each chaser caught adds 0.5 s to the power-pill timer (a Nubby Nibbles addition so a quick run of
+  catches near the end of a pill isn't cut short). The timer is frozen during the 1 s pause after each
+  catch. A caught chaser's eyes fly home, revive in the pen and step back out: about 0.9 s at the
+  quickest, 2.2 s on average and 3.7 s at the longest on the level 1 maze (measured in-game; estimated).
+- Scatter/chase: L1 7/20/7/20/5/20/5/∞; L2-4 7/20/7/20/5/1033/1/60/∞; L5+ 5/20/5/20/5/1037/1/60/∞.
+- Eat-chaser pause 1 s, first READY 4.3 s (intro tune), later READY 2 s, death 1 s + 1.6 s, level clear 2.8 s.
+
+## Chasers
+Blaze (flame orange) targets the hero; Violet (purple) 4 tiles ahead; Frost (silver-blue) doubles the vector from
+Blaze through 2 tiles ahead; Sunny (sunflower) chases when more than 8 tiles away, else retreats
+to its corner. At each junction they take the exit closest to their target, never reversing
+except when the mode changes or a power pellet is eaten; frightened chasers turn at random.
+Pen release by dot counters (L1 0/30/60, L2 0/0/50, then 0) or 4 s (3 s from L5) without a dot;
+after a death 7/17/32 dots. Blaze speeds up when 20/10 dots remain on level 1 (thresholds
+rise with level). (all estimated)
+
+## Modes
+- **Classic**: four fixed, hand-picked mazes (same every game) rotating at levels 1-2, 3-5, 6-9, 10-13, then alternating.
+- **Random**: a brand-new maze is generated for every level: 28×31, mirrored, no dead ends,
+  one-tile corridors, 1-2 wrap-around tunnels, every dot reachable, every corridor tile has at least
+  two exits and every passage is part of a loop (no area with a single way in or out). Escape rules:
+  at least 4 corridors join the top and bottom of the maze across every horizontal line (2 per side),
+  at least 3 links join each half's outer columns to its middle, and no corridor runs more than
+  14 tiles without a side turning. Flow rules (inspired by the open feel of the classic sequel's
+  mazes, not copied from them): at most 4 junction-less bends away from the outer ring, carving
+  prefers wide flat wall blocks and long side-to-side runs, and about 4 in 10 mazes have two tunnels.
+  Wall blocks that touch the border with no corridor between join the border. Checked in self-test
+  on 300 seeds; Classic mazes follow the same rules. (estimated)
+- **New maze (Random only)**: the button right of the star-trap button (or the N key) swaps in a
+  fresh maze for the same level at any time during READY or play; score, lives and level stay.
+- **Story (Classic only)**: "The Way of Nubby", an original underdog martial-arts tale told in
+  five animated acts after levels 2, 5, 9, 13 and 17 (the classic intermission rhythm): The New Kid,
+  The Old Master (Master Moss), Training, The Tournament, The Final Round. Blaze, Violet, Frost and
+  Sunny are the Ember Gang. Each act is 12-14 s and can be skipped with Enter, Space or a tap.
+- Title menu: Classic, Random, High Scores, Quit Game. Pause menu: Resume, New Game, Quit to Title.
+
+## Leaderboards
+A top-10 board for each mode (Classic and Random), saved on this device. A game that ends with a
+score good enough for the board asks for three initials (type them, use the arrow keys, or tap the
+arrows on a touch screen; Enter or SAVE to keep them), then shows the board with the new place
+flashing. The boards are also on the title screen under HIGH SCORES. Each entry keeps the initials,
+score and the level reached.
+
+## Star traps (power-up)
+Eat both bonus belts in one level (2) to earn a star trap; carry at most 4. Press Space (or tap the
+trap button) to drop one on the tile behind Nubby. The first chaser that touches it is destroyed
+(eyes return to the pen, 500 points) and the trap is used up. Nubby loses a life on running into
+their own trap (a trap dropped on Nubby's own tile, when there is a wall behind, is safe until Nubby
+steps off it). Placed traps are cleared when Nubby loses a life or the level ends; carried traps are
+kept.
+(design values from the person's request; points estimated)
+
+## Sound themes
+All sounds are synthesised in the game. SETTINGS (on the title screen) offers two sound themes;
+the choice is remembered between sessions. ARCADE is the default.
+- ARCADE: classic blips, sweeps and bells. The power pill gives a rising sweep and a warbling
+  loop, eaten chasers give a rising gulp (higher for each), and all four give a bell fanfare.
+- ROCK: the same band for every sound (overdriven guitar, drums, bass, horns, lead guitar).
+  - Dots use the arcade chomp's two pitch glides (560 to 340 Hz falling, 340 to 560 Hz rising)
+    played as a plucked electric-acoustic guitar string.
+  - The background is a chugging one-bar groove that gets faster and tenser as the maze empties
+    (112 to 139 beats per minute).
+  - The power pill gives a chord-and-horn hit, then a 138 beats-per-minute anthem loop plays while
+    it lasts.
+  - Chaser hits climb in pitch, and all four trigger a victory fanfare.
+  - Eyes heading home play a tremolo lick, and a bonus belt plays a guitar lick.
+  - A trap strike is a whammy dive bomb, and losing a life is a dive bomb over falling chords.
+  - An extra life is a horn call, the game start is a two-bar intro, a level clear is a strummed
+    chord with a soaring note, and the story scenes play a ballad groove.
+In both themes the power music keeps playing while eaten chasers' eyes head home. Eating all four
+chasers on one power pill shows "ALL FOUR! CHAMPION!" with extra sparkle bursts and still scores
+1600.
+(design values from the person's request; all timings estimated)
+
+## Settings and sound test
+SETTINGS has the sound theme cards (tap one, or use left and right), SOUND ON/OFF, SOUND TEST
+and BACK. SOUND TEST lists all 16 sounds of the chosen theme: power pill, power music, 1st, 2nd
+and 3rd chaser, all four, dot chomp, background, eyes home, bonus belt, trap strike, extra life,
+level clear, game start, lose a life and story theme.
+- Tap a sound, or use the arrows and Enter, to play it.
+- A playing loop stops when it is chosen again or with STOP.
+- THEME switches between the themes.
+- BACK or Esc returns to Settings.
+(design from the person's request)
+
+## Controllers
+Xbox and PlayStation controllers (and other standard gamepads) work alongside the keyboard and
+touch, and are picked up when plugged in.
+- Move: d-pad or left stick (the stick counts past half travel, strongest axis wins).
+- A / Cross: select, skip a story scene, drop a star trap in play.
+- B / Circle: back in menus, resume from the pause menu, delete a letter when typing initials.
+- Menu / Options: pause.
+- X, Y / Square, Triangle: drop a star trap.
+- View / Share: new maze (Random mode).
+When a controller is connected, the title screen shows its button names. On Linux the game reads
+the kernel's standard gamepad events; on Windows it uses the gilrs library.
+(design from the person's request)
+
+## Not included yet
+Two-player alternate play, the "no upward turn" zones.

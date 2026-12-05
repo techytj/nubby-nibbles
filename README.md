@@ -1,0 +1,92 @@
+# Nubby Nibbles
+
+![Nubby Nibbles](packaging/icons/nubby-nibbles-256.png)
+
+A neon maze-chase arcade game. Guide Nubby through the maze, eat every dot,
+grab a power pill to turn the tables on the four chasers, and earn your
+karate belts on the way from white to black.
+
+- **Classic mode**: four hand-made mazes that rotate as you level up.
+- **Random mode**: a brand-new maze every level (press **N** or the new-maze
+  button to roll another one).
+- **Star traps**: eat both bonus belts in a level to earn a trap you can drop
+  behind you.
+- **Story scenes** between levels, a **top-10 leaderboard** for each mode, and
+  two **sound themes** (Arcade and Rock) in Settings.
+- Plays on **keyboard**, **touch / mouse**, or an **Xbox or PlayStation
+  controller**.
+
+## Download
+
+Grab the file for your system from the
+[latest release](https://github.com/techytj/nubby-nibbles/releases/latest).
+
+| System | File | Install |
+| --- | --- | --- |
+| Debian / Ubuntu | `nubby-nibbles_<version>_amd64.deb` | `sudo apt install ./nubby-nibbles_*_amd64.deb` |
+| Fedora | `nubby-nibbles-<version>-1.*.x86_64.rpm` | `sudo dnf install ./nubby-nibbles-*.rpm` |
+| Arch | `nubby-nibbles-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./nubby-nibbles-*.pkg.tar.zst` |
+| Windows 10 / 11 | `NubbyNibbles-<version>-windows-x64.zip` | Unzip it anywhere and run `NubbyNibbles.exe` |
+
+On Linux the game appears in your app menu as **Nubby Nibbles**, or run
+`nubby-nibbles` from a terminal.
+
+The Windows build isn't code-signed, so SmartScreen may warn you the first
+time. Choose **More info → Run anyway**.
+
+## Controls
+
+| Action | Keyboard | Controller (Xbox / PlayStation) |
+| --- | --- | --- |
+| Move | Arrow keys or WASD | D-pad or left stick |
+| Select | Enter or Space | A / Cross |
+| Back | Esc | B / Circle |
+| Pause | P or Esc | Menu / Options |
+| Drop a star trap | Space | A, X or Y / Cross, Square or Triangle |
+| New maze (Random mode) | N | View / Share |
+| Sound on or off | M | — (use Settings) |
+
+On a touch screen, swipe to steer and tap the on-screen buttons.
+
+Controllers are picked up as soon as they're plugged in. On Linux the game reads
+the kernel's standard gamepad events, so wired and Bluetooth pads work with no
+extra setup on desktops that give the signed-in user access to controllers
+(Fedora, Ubuntu, Debian, Arch and most others do this by default).
+
+## Build from source
+
+You need [Rust](https://rustup.rs) (stable) and, on Linux, the ALSA sound
+library headers:
+
+```sh
+# Debian / Ubuntu
+sudo apt install build-essential libasound2-dev
+# Fedora
+sudo dnf install alsa-lib-devel
+# Arch
+sudo pacman -S alsa-lib
+
+cargo run --release
+```
+
+### Building the release packages
+
+`packaging/build-all.sh` builds all four packages in clean containers with
+podman (or docker) and puts them in `dist/`:
+
+```sh
+packaging/build-all.sh            # deb, rpm, arch and windows
+packaging/build-all.sh windows    # just one
+```
+
+Pushing a tag such as `v1.0.0` runs the same builds on GitHub Actions and
+attaches the packages to a release.
+
+## Where your scores live
+
+High scores, leaderboards and settings are saved in
+`~/.local/share/neon-chomp/` on Linux and `%APPDATA%\neon-chomp\` on Windows.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

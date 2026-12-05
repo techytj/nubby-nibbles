@@ -1,0 +1,28 @@
+[package]
+name = "neon-chomp"
+version = "1.0.0"
+edition = "2021"
+description = "Nubby Nibbles: a neon maze-chase arcade game with classic and random mazes"
+license = "MIT"
+repository = "https://github.com/techytj/nubby-nibbles"
+
+[dependencies]
+macroquad = { version = "0.4", features = ["audio"] }
+
+# game controllers on Windows (Linux reads the kernel's gamepad events directly)
+[target.'cfg(windows)'.dependencies]
+gilrs = "0.11"
+
+[build-dependencies]
+# embeds the app icon into the Windows .exe
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

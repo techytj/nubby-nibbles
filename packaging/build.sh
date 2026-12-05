@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Build one release package into dist/. Run it from inside the matching
+# container (packaging/build-all.sh does this with podman) or CI image:
+#
+#   deb      ubuntu:22.04          -> works on Debian 12+ and Ubuntu 22.04+
+#   rpm      fedora:latest
+#   arch     archlinux:base-devel
+#   windows  fedora:latest         (MinGW cross build, 64-bit Windows 10/11)
+set -euo pipefail
+
+target="${1:?usage: packaging/build.sh deb|rpm|arch|windows}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${OUT_DIR:-$root/dist}"
+app=nubby-nibbles
+version="$(grep -m1 '^version' "$root/Cargo.toml" | cut -d'"' -f2)"
+export CARGO_TARGET_DIR="$root/target/pkg-$target"
+mkdir -p "$out"
+cd "$root"
+
+stage_linux() {
+  local d="$1"
+  install -Dm755 "$CARGO_TARGET_DIR/release/neon-chomp" "$d/usr/bin/$app"
+  install -Dm644 "packaging/$app.desktop" "$d/usr/share/applications/$app.desktop"
+  for s in 16 32 48 64 128 256; do
+    install -Dm644 "packaging/icons/$app-$s.png" "$d/usr/share/icons/hicolor/${s}x${s}/apps/$app.png"
+  done
+  install -Dm644 "packaging/icons/$app.png" "$d/usr/share/icons/hicolor/512x512/apps/$app.png"
+  install -Dm644 README.md "$d/usr/share/doc/$app/README.md"
+  install -Dm644 LICENSE "$d/usr/share/licenses/$app/LICENSE"
+}
+
+case "$target" in
+deb)
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq curl ca-certificates build-essential pkg-config libasound2-dev >/dev/null
+  if ! command -v cargo >/dev/null; then
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+    . "$HOME/.cargo/env"
+  fi
+  cargo build --release --locked
+  stage="$(mktemp -d)"
+  stage_linux "$stage"
+  install -Dm644 LICENSE "$stage/usr/share/doc/$app/copyright"
+  mkdir -p "$stage/DEBIAN"
+  cat > "$stage/DEBIAN/control" <<CTRL
+Package: $app
+Version: $version
+Section: games
+Priority: optional
+Architecture: amd64
+Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libgl1, libx11-6, libxi6
+Installed-Size: $(du -sk "$stage/usr" | cut -f1)
+Maintainer: techytj <techytj@users.noreply.github.com>
+Homepage: https://github.com/techytj/nubby-nibbles
+Description: Neon maze-chase arcade game starring Nubby
+ Guide Nubby through neon mazes, eat every dot, grab power pills to turn
+ the tables on the four chasers, and earn your karate belts. Classic mode
+ has fixed mazes; Random mode builds a new maze every level. Plays with
+ keyboard, touch, or an Xbox / PlayStation controller.
+CTRL
+  dpkg-deb --root-owner-group --build "$stage" "$out/${app}_${version}_amd64.deb"
+  ;;
+rpm)
+  dnf install -y -q rust cargo alsa-lib-devel rpm-build >/dev/null
+  cargo build --release --locked
+  stage="$(mktemp -d)"
+  stage_linux "$stage"
+  rpmdir="$(mktemp -d)"
+  rpmbuild -bb --quiet \
+    --define "pkgversion $version" --define "stage $stage" --define "_rpmdir $rpmdir" \
+    packaging/rpm/$app.spec
+  find "$rpmdir" -name '*.rpm' -exec cp {} "$out/" \;
+  ;;
+arch)
+  pacman -Syu --noconfirm --needed rust alsa-lib libx11 libxi libglvnd >/dev/null
+  id builder >/dev/null 2>&1 || useradd -m builder
+  work="$(mktemp -d)"
+  sed "s/^pkgver=.*/pkgver=$version/" packaging/arch/PKGBUILD > "$work/PKGBUILD"
+  chown -R builder "$work"
+  chmod 777 "$out"
+  su builder -c "cd '$work' && NUBBY_ROOT='$root' PKGDEST='$out' BUILDDIR='$work/build' makepkg -f --noconfirm"
+  chown -R root:root "$out"
+  ;;
+windows)
+  dnf install -y -q rust cargo rust-std-static-x86_64-pc-windows-gnu mingw64-gcc mingw64-winpthreads-static zip >/dev/null
+  export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+  cargo build --release --locked --target x86_64-pc-windows-gnu
+  pkg="$(mktemp -d)/NubbyNibbles"
+  mkdir -p "$pkg"
+  cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/neon-chomp.exe" "$pkg/NubbyNibbles.exe"
+  sed 's/$/\r/' README.md > "$pkg/README.txt"
+  sed 's/$/\r/' LICENSE > "$pkg/LICENSE.txt"
+  rm -f "$out/NubbyNibbles-$version-windows-x64.zip"
+  (cd "$(dirname "$pkg")" && zip -qr "$out/NubbyNibbles-$version-windows-x64.zip" NubbyNibbles)
+  ;;
+*)
+  echo "unknown target: $target" >&2
+  exit 1
+  ;;
+esac
+echo "built $target into $out"

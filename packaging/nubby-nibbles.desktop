@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Nubby Nibbles
+GenericName=Maze Chase Arcade Game
+Comment=Guide Nubby through neon mazes, outrun the chasers and earn your karate belts
+Exec=nubby-nibbles
+Icon=nubby-nibbles
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=arcade;maze;retro;karate;
+StartupNotify=true
+StartupWMClass=nubby-nibbles

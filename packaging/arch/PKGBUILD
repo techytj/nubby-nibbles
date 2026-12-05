@@ -1,0 +1,31 @@
+# Builds from this source tree (packaging/build.sh arch sets NUBBY_ROOT).
+pkgname=nubby-nibbles
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Neon maze-chase arcade game starring Nubby"
+arch=('x86_64')
+url="https://github.com/techytj/nubby-nibbles"
+license=('MIT')
+depends=('alsa-lib' 'libx11' 'libxi' 'libglvnd' 'gcc-libs' 'glibc')
+makedepends=('cargo')
+options=('!lto' '!debug')
+
+_root="${NUBBY_ROOT:-$startdir/../..}"
+
+build() {
+  cd "$_root"
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --locked
+}
+
+package() {
+  cd "$_root"
+  install -Dm755 "$srcdir/target/release/neon-chomp" "$pkgdir/usr/bin/nubby-nibbles"
+  install -Dm644 packaging/nubby-nibbles.desktop "$pkgdir/usr/share/applications/nubby-nibbles.desktop"
+  for s in 16 32 48 64 128 256; do
+    install -Dm644 "packaging/icons/nubby-nibbles-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/nubby-nibbles.png"
+  done
+  install -Dm644 packaging/icons/nubby-nibbles.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/nubby-nibbles.png"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/nubby-nibbles/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/nubby-nibbles/LICENSE"
+}
