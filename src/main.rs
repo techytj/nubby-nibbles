@@ -16,6 +16,8 @@ mod render;
 mod scores;
 mod story;
 mod tables;
+#[cfg(windows)]
+mod winstart;
 
 use audio::{Audio, Loop};
 use game::{Dir, Event, GState, Game, Mode, Phase};
@@ -1723,8 +1725,18 @@ fn finish_self_test(app: &App) {
     let _ = std::fs::write(&t.path, json);
 }
 
-#[macroquad::main(conf)]
-async fn main() {
+fn main() {
+    // Windows: fall back to the bundled software renderer if the PC's
+    // graphics driver can't open the game window (see winstart.rs)
+    #[cfg(windows)]
+    winstart::prepare();
+    macroquad::Window::from_config(conf(), game_main());
+}
+
+async fn game_main() {
+    // the window and its graphics context are up once this runs
+    #[cfg(windows)]
+    winstart::WINDOW_UP.store(true, std::sync::atomic::Ordering::SeqCst);
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let shot = arg("--screenshot");

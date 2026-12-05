@@ -83,7 +83,8 @@ arch)
   chown -R root:root "$out"
   ;;
 windows)
-  dnf install -y -q rust cargo rust-std-static-x86_64-pc-windows-gnu mingw64-gcc mingw64-winpthreads-static zip >/dev/null
+  dnf install -y -q rust cargo rust-std-static-x86_64-pc-windows-gnu mingw64-gcc mingw64-winpthreads-static zip curl >/dev/null
+  dnf install -y -q 7zip >/dev/null 2>&1 || dnf install -y -q p7zip p7zip-plugins >/dev/null
   export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
   cargo build --release --locked --target x86_64-pc-windows-gnu
   pkg="$(mktemp -d)/NubbyNibbles"
@@ -91,6 +92,18 @@ windows)
   cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/neon-chomp.exe" "$pkg/NubbyNibbles.exe"
   sed 's/$/\r/' README.md > "$pkg/README.txt"
   sed 's/$/\r/' LICENSE > "$pkg/LICENSE.txt"
+  # Mesa's software OpenGL renderer, used only when a PC's graphics driver
+  # can't open the game window (virtual machines, missing drivers)
+  mesa_ver=26.3.1
+  mesa_sha=64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1
+  mesa_7z="$(mktemp -d)/mesa.7z"
+  curl -fsSL -o "$mesa_7z" "https://github.com/pal1000/mesa-dist-win/releases/download/$mesa_ver/mesa3d-$mesa_ver-release-msvc.7z"
+  echo "$mesa_sha  $mesa_7z" | sha256sum -c - >/dev/null || { echo "Mesa download failed its checksum" >&2; exit 1; }
+  sevenz="$(command -v 7z || command -v 7za || command -v 7zz)"
+  "$sevenz" e -y -o"$pkg/mesa" "$mesa_7z" x64/opengl32.dll x64/libgallium_wgl.dll >/dev/null
+  test -f "$pkg/mesa/opengl32.dll" && test -f "$pkg/mesa/libgallium_wgl.dll"
+  sed 's/$/\r/' packaging/windows/THIRD-PARTY-NOTICES.txt > "$pkg/mesa/THIRD-PARTY-NOTICES.txt"
+  rm -f "$mesa_7z"
   rm -f "$out/NubbyNibbles-$version-windows-x64.zip"
   (cd "$(dirname "$pkg")" && zip -qr "$out/NubbyNibbles-$version-windows-x64.zip" NubbyNibbles)
   ;;

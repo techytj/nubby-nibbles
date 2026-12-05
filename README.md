@@ -34,6 +34,11 @@ On Linux the game appears in your app menu as **Nubby Nibbles**, or run
 The Windows build isn't code-signed, so SmartScreen may warn you the first
 time. Choose **More info → Run anyway**.
 
+Keep the whole `NubbyNibbles` folder together. Its `mesa` folder holds a
+software graphics renderer the game switches to by itself on PCs whose
+graphics driver can't run it, such as virtual machines or PCs without a
+proper graphics driver installed.
+
 ## Controls
 
 | Action | Keyboard | Controller (Xbox / PlayStation) |
