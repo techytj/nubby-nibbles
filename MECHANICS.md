@@ -45,7 +45,7 @@ after a death 7/17/32 dots. Blaze speeds up when 20/10 dots remain on level 1 (t
 rise with level). (all estimated)
 
 ## Modes
-- **Classic**: four fixed, hand-picked mazes (same every game) rotating at levels 1-2, 3-5, 6-9, 10-13, then alternating.
+- **Story Mode** (called Classic before 1.2): four fixed, hand-picked mazes (same every game) rotating at levels 1-2, 3-5, 6-9, 10-13, then alternating.
 - **Random**: a brand-new maze is generated for every level: 28×31, mirrored, no dead ends,
   one-tile corridors, 1-2 wrap-around tunnels, every dot reachable, every corridor tile has at least
   two exits and every passage is part of a loop (no area with a single way in or out). Escape rules:
@@ -58,12 +58,12 @@ rise with level). (all estimated)
   on 300 seeds; Classic mazes follow the same rules. (estimated)
 - **New maze (Random only)**: the button right of the star-trap button (or the N key) swaps in a
   fresh maze for the same level at any time during READY or play; score, lives and level stay.
-- **Story (Classic only)**: "The Way of Nubby", an original underdog martial-arts tale told in
+- **Story (Story Mode only)**: "The Way of Nubby", an original underdog martial-arts tale told in
   five animated acts after levels 2, 5, 9, 13 and 17 (the classic intermission rhythm): The New Kid,
   The Old Master (Master Moss), Training, The Tournament, The Final Round. Blaze, Violet, Frost and
   Sunny are the Ember Gang. Each act is 12-14 s and can be skipped with Enter, Space or a tap.
   Act 5 now ends with Blaze refusing to bow, setting up the final battle.
-- **Final boss (Classic only)**: Classic has 20 levels. Clearing level 20 opens the FINAL BOSS
+- **Final boss (Story Mode only)**: Story Mode has 20 levels. Clearing level 20 opens the FINAL BOSS
   stage (shown as FINAL BOSS in the HUD, not a level number), with a banner during READY.
   - Blaze, the gang leader, is bigger, wreathed in fire and wears a flame crown. The HUD shows his
     name and 3 hit markers. Violet, Frost and Sunny play as normal.
@@ -78,14 +78,17 @@ rise with level). (all estimated)
   Blaze's fire burns out and he kneels, the Ember Gang drop in and bow, Master Moss ties on Nubby's
   black belt, and the former bullies cheer with Nubby as friends. Then a YOU BEAT THE GAME! card
   shows THE END, the final score, the mode and lives. Enter, Esc or a tap (after the first 1.5 s)
-  skips to the card; on the card it continues to initials for the leaderboard (listed as WIN) or
-  the title. The run ends there. The story ballad plays, then the anthem on the card.
+  skips to the card. The card then offers CONTINUE or END GAME (left/right or up/down and Enter,
+  or tap; Esc picks END GAME). CONTINUE plays on from level 22 with the same score and lives,
+  with no more bosses or story, until the lives run out. END GAME finishes the run. Either way the
+  game goes to initials for the leaderboard (listed as WIN) or the title. The story ballad plays,
+  then the anthem on the card.
   (design from the person's request; all values estimated)
 - Random mode has no final boss and no end; it carries on level after level.
-- Title menu: Classic, Random, How to Play, Achievements, High Scores, Settings, Quit. Pause menu: Resume, New Game, Quit to Title.
+- Title menu: Story Mode, Random, How to Play, Achievements, High Scores, Settings, Quit. Pause menu: Resume, New Game, Quit to Title.
 
 ## Leaderboards
-Six top-10 boards saved on this device: one for each mode (Classic and Random) and each
+Six top-10 boards saved on this device: one for each mode (Story Mode and Random) and each
 starting-lives choice (3, 5 or 7), so a game started with more lives never competes with a
 3-lives game. HIGH SCORES has a 3 LIVES / 5 LIVES / 7 LIVES tab row (left and right or a tap
 switches; it opens on the current Settings choice, or on the board just entered). The best
@@ -94,7 +97,7 @@ before this change count as 3-lives scores. A game that ends with a
 score good enough for its board asks for three initials (type them, use the arrow keys, or tap the
 arrows on a touch screen; Enter or SAVE to keep them), then shows the board with the new place
 flashing. The boards are also on the title screen under HIGH SCORES. Each entry keeps the initials,
-score and the level reached; on the Classic boards a game that reached the boss shows BOSS, and a
+score and the level reached; on the Story Mode boards a game that reached the boss shows BOSS, and a
 won game shows WIN.
 
 ## Star traps (power-up)
@@ -156,7 +159,7 @@ guitar, drums, bass, horns, lead guitar). There is no theme choice.
 - When the game opens a short intro plays (about 4.6 s, estimated): the logo lights up letter by
   letter and Nubby dashes across eating a row of dots with the four bullies behind him. Any key,
   tap, click or controller button skips it.
-- The title screen keeps only the logo, CLASSIC MODE, RANDOM MAZE MODE, HOW TO PLAY, ACHIEVEMENTS
+- The title screen keeps only the logo, STORY MODE, RANDOM MAZE MODE, HOW TO PLAY, ACHIEVEMENTS
   (with a trophy and how many are unlocked), HIGH SCORES, SETTINGS, QUIT and the best scores, over a dimmed demo maze.
 - HOW TO PLAY has three pages: CONTROLS (keyboard, touch and mouse, Xbox or PlayStation
   controller; marked CONNECTED when one is plugged in), CHARACTERS (Nubby, the four bullies with

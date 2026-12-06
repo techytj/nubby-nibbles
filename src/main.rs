@@ -2,7 +2,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 //! NUBBY NIBBLES — an original maze-chase arcade game starring Nubby.
-//! Modes: CLASSIC (fixed mazes that rotate as you progress) and RANDOM (a
+//! Modes: STORY (fixed mazes over 20 levels, story acts, a final boss and an
+//! ending; Mode::Classic in code) and RANDOM (a
 //! brand-new maze is generated for every level).
 
 mod achievements;
@@ -154,6 +155,9 @@ struct App {
     play_lives: usize,
     /// seconds into the finale
     ending_t: f32,
+    /// end card choice: 0 CONTINUE, 1 END GAME
+    ending_sel: usize,
+    ending_btns: Vec<(Rect, usize)>,
     /// lives choice shown on the HIGH SCORES screen
     scores_tab: usize,
     scores_tabs: Vec<(Rect, usize)>,
@@ -371,7 +375,7 @@ impl App {
         }
         let mode = self.board();
         // a won game is listed one past the boss stage, shown as WIN
-        let level = if self.game.won { tables::BOSS_LEVEL + 1 } else { self.game.level };
+        let level = if self.game.won { self.game.level.max(tables::BOSS_LEVEL + 1) } else { self.game.level };
         if self.boards.qualifies(mode, self.game.score) {
             self.audio.stop_all();
             self.audio.extra();
@@ -727,6 +731,8 @@ impl App {
                     // the final boss is beaten: on to the finale
                     self.audio.stop_all();
                     self.ending_t = 0.0;
+                    self.ending_sel = 0;
+                    self.ending_btns.clear();
                     self.screen = Screen::Ending;
                 }
             }
@@ -744,12 +750,39 @@ impl App {
                 }
                 // a moment of grace first, so a button held from the last catch can't skip it
                 let tapped = inp.tap.map_or(false, |t| !self.mute_btn.contains(t));
-                if self.ending_t > 1.5 && (inp.start || inp.pause || tapped) {
-                    if self.ending_t < story::FINALE_CARD {
+                let choosing = self.ending_t > story::FINALE_CARD + story::CHOICE_DELAY;
+                if !choosing {
+                    if self.ending_t > 1.5 && self.ending_t < story::FINALE_CARD && (inp.start || inp.pause || tapped) {
                         self.ending_t = story::FINALE_CARD;
-                    } else if self.ending_t > story::FINALE_CARD + 1.0 {
-                        self.audio.stop_all();
-                        self.finish_game();
+                    }
+                } else {
+                    // CONTINUE (keep playing from level 22 until the lives run out) or END GAME
+                    if inp.arrows[2] || inp.arrows[3] || inp.menu_up || inp.menu_down {
+                        self.ending_sel = 1 - self.ending_sel;
+                        self.audio.select();
+                    }
+                    let tapped_btn = inp.tap.and_then(|t| self.ending_btns.iter().find(|(r, _)| r.contains(t)).map(|(_, k)| *k));
+                    let pick = if let Some(k) = tapped_btn {
+                        Some(k)
+                    } else if inp.start {
+                        Some(self.ending_sel)
+                    } else if inp.pause {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    match pick {
+                        Some(0) => {
+                            self.audio.stop_all();
+                            self.audio.select();
+                            self.game.next_level();
+                            self.screen = Screen::Play;
+                        }
+                        Some(_) => {
+                            self.audio.stop_all();
+                            self.finish_game();
+                        }
+                        None => {}
                     }
                 }
             }
@@ -817,8 +850,18 @@ impl App {
             Screen::Settings => self.draw_settings(&v),
             Screen::Ending => {
                 let (m, opt) = scores::split(self.board());
-                let label = format!("{} MODE - {} LIVES", if m == 0 { "CLASSIC" } else { "RANDOM" }, tables::LIVES_CHOICES[opt]);
+                let label = format!("{} MODE - {} LIVES", if m == 0 { "STORY" } else { "RANDOM" }, tables::LIVES_CHOICES[opt]);
                 story::finale(&v, self.ending_t, self.game.score, &label);
+                self.ending_btns.clear();
+                if self.ending_t > story::FINALE_CARD + story::CHOICE_DELAY {
+                    let px = v.ts / 7.5;
+                    for (k, (label, edge)) in [("CONTINUE", Color::new(0.45, 1.0, 0.82, 1.0)), ("END GAME", Color::new(1.0, 0.82, 0.22, 1.0))].iter().enumerate() {
+                        let tl = v.row(2.5 + k as f32 * 12.0, 31.0);
+                        let r = Rect::new(tl.x, tl.y, v.ts * 11.0, v.ts * 2.4);
+                        self.panel_button(r, label, *edge, self.ending_sel == k, px);
+                        self.ending_btns.push((r, k));
+                    }
+                }
             }
             Screen::Play => {
                 let mi = self.board();
@@ -994,7 +1037,7 @@ impl App {
         let c = v.row(14.0, 2.5);
         font::centered("NEW HIGH SCORE!", c.x, c.y, px * 2.2, gold, 1.4);
         let (m, opt) = scores::split(e.mode);
-        let mode = if m == 0 { "CLASSIC" } else { "RANDOM MAZE" };
+        let mode = if m == 0 { "STORY" } else { "RANDOM MAZE" };
         let rank = self.boards.rank_of(e.mode, e.score) + 1;
         let c = v.row(14.0, 6.6);
         font::centered(&format!("{} - {} LIVES - RANK {}", mode, tables::LIVES_CHOICES[opt], rank), c.x, c.y, px, Color::new(0.5, 0.9, 1.0, 1.0), 0.6);
@@ -1403,7 +1446,7 @@ impl App {
             font::centered(&label, r.x + r.w / 2.0, r.y + r.h / 2.0 - lp * 3.5, lp, if on { WHITE } else { Color::new(0.6, 0.66, 0.78, 1.0) }, if on { 0.8 } else { 0.0 });
             self.scores_tabs.push((r, k));
         }
-        let heads = [("CLASSIC MODE", Color::new(0.3, 0.75, 1.0, 1.0)), ("RANDOM MAZE MODE", Color::new(1.0, 0.45, 0.8, 1.0))];
+        let heads = [("STORY MODE", Color::new(0.3, 0.75, 1.0, 1.0)), ("RANDOM MAZE MODE", Color::new(1.0, 0.45, 0.8, 1.0))];
         for (mi, (head, hc)) in heads.iter().enumerate() {
             let m = scores::board(mi, self.scores_tab);
             let top = 6.6 + mi as f32 * 13.1;
@@ -1489,7 +1532,7 @@ impl App {
         };
 
         // the two ways to play
-        let labels = [("CLASSIC MODE", "FIXED MAZES TO MASTER"), ("RANDOM MAZE MODE", "A NEW MAZE EVERY LEVEL")];
+        let labels = [("STORY MODE", "THE WAY OF NUBBY"), ("RANDOM MAZE MODE", "A NEW MAZE EVERY LEVEL")];
         for (i, (title, sub)) in labels.iter().enumerate() {
             let top = v.row(3.0, 12.6 + i as f32 * 3.8);
             let r = Rect::new(top.x, top.y, ts * 22.0, ts * 3.0);
@@ -1546,7 +1589,7 @@ impl App {
         // best scores, kept quiet at the bottom
         let c = v.row(14.0, 33.2);
         let hs = format!(
-            "BEST WITH {} LIVES  CLASSIC {}  RANDOM {}",
+            "BEST WITH {} LIVES  STORY {}  RANDOM {}",
             tables::LIVES_CHOICES[self.lives_opt],
             self.hi[scores::board(0, self.lives_opt)],
             self.hi[scores::board(1, self.lives_opt)]
@@ -1814,20 +1857,41 @@ fn boss_steps(app: &mut App) -> (&'static str, bool, String) {
     app.update(Input::default(), 1.6);
     app.update(Input { start: true, ..Input::default() }, one);
     let skipped = (app.ending_t - story::FINALE_CARD).abs() < 0.01;
+    // the card offers CONTINUE (first) and END GAME; Enter on CONTINUE plays on
     app.update(Input::default(), 1.2);
+    let (score, lives) = (app.game.score, app.game.lives);
     app.update(Input { start: true, ..Input::default() }, one);
-    let to_entry = app.screen == Screen::Entry && app.entry.as_ref().map_or(false, |e| e.mode == scores::board(0, 0) && e.level == tables::BOSS_LEVEL + 1);
+    let continued = app.screen == Screen::Play && app.game.level == tables::BOSS_LEVEL + 1 && app.game.won && !app.game.boss_stage() && app.game.score == score && app.game.lives == lives && app.game.phase == Phase::Ready;
+    // ... until the lives run out: initials, listed as WIN
+    app.game.phase = Phase::GameOver;
+    app.game.phase_t = tables::GAME_OVER_TIME;
+    app.update(Input::default(), one);
+    let to_entry = app.screen == Screen::Entry && app.entry.as_ref().map_or(false, |e| e.mode == scores::board(0, 0) && e.level > tables::BOSS_LEVEL);
     app.update(Input { start: true, ..Input::default() }, one);
-    let listed = app.boards.lists[scores::board(0, 0)].first().map_or(false, |e| e.level == tables::BOSS_LEVEL + 1);
+    let listed = app.boards.lists[scores::board(0, 0)].first().map_or(false, |e| e.level > tables::BOSS_LEVEL);
     app.update(Input { start: true, ..Input::default() }, one);
     let home = app.screen == Screen::Title;
-    let ok = no_boss && reached && fright && hit1 && pills_back && dots_back && hit2 && beaten && ending && grace && skipped && to_entry && listed && home;
+    // END GAME: right arrow, Enter -> initials (or the title), the run is over
+    app.screen = Screen::Ending;
+    app.ending_t = story::FINALE_CARD + 2.0;
+    app.ending_sel = 0;
+    app.game.score += 10;
+    app.update(Input { arrows: [false, false, false, true], ..Input::default() }, one);
+    let sel_end = app.ending_sel == 1;
+    app.update(Input { start: true, ..Input::default() }, one);
+    let ended = app.screen == Screen::Entry || app.screen == Screen::Title;
+    if app.screen == Screen::Entry {
+        app.update(Input { start: true, ..Input::default() }, one);
+        app.update(Input { start: true, ..Input::default() }, one);
+    }
+    let home2 = app.screen == Screen::Title;
+    let ok = no_boss && reached && fright && hit1 && pills_back && dots_back && hit2 && beaten && ending && grace && skipped && continued && to_entry && listed && home && sel_end && ended && home2;
     (
         "boss",
         ok,
         format!(
-            "no boss in Random or the demo {}; clearing level 20 opens the FINAL BOSS stage with 3 hits {}; power pills frighten there {}; 1st catch of Blaze is a hit {}; pills come back {:.1} s after the last {}; eating every dot refills them instead of ending {}; 2nd hit {}; 3rd hit beats him and clears {}; the finale plays {}; it ignores Enter for the first moment {}; Enter skips to the end card {}; then initials for the Classic 3-lives board {}; listed as WIN {}; back to the title {}",
-            no_boss, reached, fright, hit1, pill_secs, pills_back, dots_back, hit2, beaten, ending, grace, skipped, to_entry, listed, home
+            "no boss in Random or the demo {}; clearing level 20 opens the FINAL BOSS stage with 3 hits {}; power pills frighten there {}; 1st catch of Blaze is a hit {}; pills come back {:.1} s after the last {}; eating every dot refills them instead of ending {}; 2nd hit {}; 3rd hit beats him and clears {}; the finale plays {}; it ignores Enter for the first moment {}; Enter skips to the end card {}; CONTINUE plays on from level 22 with score and lives kept {}; when the lives run out, initials for the Story 3-lives board {}; listed as WIN {}; back to the title {}; END GAME is picked with the arrows {}; it ends the run {}; back to the title {}",
+            no_boss, reached, fright, hit1, pill_secs, pills_back, dots_back, hit2, beaten, ending, grace, skipped, continued, to_entry, listed, home, sel_end, ended, home2
         ),
     )
 }
@@ -2472,6 +2536,8 @@ async fn game_main() {
         lives_opt: 0,
         play_lives: 0,
         ending_t: 0.0,
+        ending_sel: 0,
+        ending_btns: Vec::new(),
         scores_tab: 0,
         scores_tabs: Vec::new(),
         settings_buttons: Vec::new(),

@@ -586,6 +586,8 @@ fn act5(st: &Stage) {
 
 /// The finale plays its story for this long, then holds on the end card.
 pub const FINALE_CARD: f32 = 17.0;
+/// The CONTINUE / END GAME choice appears this long after the end card.
+pub const CHOICE_DELAY: f32 = 1.0;
 
 /// Sound moments in the finale (same kinds as `cues`).
 pub const FINALE_CUES: [(f32, u8); 5] = [(0.3, 0), (3.2, 1), (8.0, 2), (10.0, 1), (FINALE_CARD, 2)];
@@ -704,15 +706,16 @@ pub fn finale(v: &View, t: f32, score: u32, board: &str) {
         font::centered("THE GAME!", c.x, c.y, px * 2.6, gold, 1.6);
         let c = v.row(14.0, 12.6);
         font::centered("THE END", c.x, c.y, px * 1.1, Color::new(0.4, 0.95, 0.8, k), 0.8);
-        let c = v.row(14.0, 27.0);
+        let c = v.row(14.0, 24.6);
         font::centered("FINAL SCORE", c.x, c.y, px * 0.9, Color::new(0.8, 0.82, 0.95, k), 0.2);
-        let c = v.row(14.0, 28.4);
+        let c = v.row(14.0, 26.0);
         font::centered(&score.to_string(), c.x, c.y, px * 1.8, Color::new(1.0, 1.0, 1.0, k), 1.0);
-        let c = v.row(14.0, 30.9);
+        let c = v.row(14.0, 28.4);
         font::centered(board, c.x, c.y, px * 0.8, Color::new(0.6, 0.85, 1.0, k), 0.3);
-        if t > FINALE_CARD + 1.5 && (t * 2.0) as i32 % 2 == 0 {
-            let c = v.row(14.0, 33.2);
-            font::centered("PRESS ENTER OR TAP", c.x, c.y, px * 0.8, Color::new(1.0, 1.0, 1.0, 0.85), 0.4);
+        // the CONTINUE / END GAME choice is drawn by the app below this
+        if t > FINALE_CARD + CHOICE_DELAY {
+            let c = v.row(14.0, 29.9);
+            font::centered("CONTINUE PLAYING UNTIL YOUR LIVES RUN OUT?", c.x, c.y, px * 0.65, Color::new(0.8, 0.82, 0.95, 0.9), 0.0);
         }
     }
     let f = 1.0 - seg(t, 0.0, 0.6);

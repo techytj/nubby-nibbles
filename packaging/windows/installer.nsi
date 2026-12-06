@@ -1,5 +1,5 @@
 ; Nubby Nibbles Windows installer (NSIS 3). Built by packaging/build.sh windows:
-;   makensis -DVERSION=1.1.0 -DSRC=<NubbyNibbles folder> -DART=<packaging folder> -DOUTFILE=<setup.exe> installer.nsi
+;   makensis -DVERSION=1.2.0 -DSRC=<NubbyNibbles folder> -DART=<packaging folder> -DOUTFILE=<setup.exe> installer.nsi
 ; Installs for the current user only (no administrator prompt) into
 ; %LOCALAPPDATA%\Programs\Nubby Nibbles, with a Start menu shortcut, an optional
 ; desktop shortcut and an entry in Settings > Apps for uninstalling.

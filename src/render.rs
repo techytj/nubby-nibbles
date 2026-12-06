@@ -1167,7 +1167,7 @@ pub fn draw_hud(v: &View, g: &Game, hi: u32, blink: bool) {
     let c2 = v.row(14.0, 1.5);
     font::centered(&hs, c2.x, c2.y, px, label, 0.6);
     let mode = match g.mode {
-        Mode::Classic => "CLASSIC",
+        Mode::Classic => "STORY",
         Mode::Random => "RANDOM",
     };
     let r = v.row(27.0, 0.4);

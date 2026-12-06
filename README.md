@@ -6,8 +6,9 @@ A neon maze-chase arcade game. Guide Nubby through the maze, eat every dot,
 grab a power pill to turn the tables on the four chasers, and earn your
 karate belts on the way from white to black.
 
-- **Classic mode**: four hand-made mazes over 20 levels, then a **final boss**
-  fight with Blaze and a story ending when you beat the game.
+- **Story Mode**: four hand-made mazes over 20 levels with story scenes, then a
+  **final boss** fight with Blaze and an ending. Then keep playing until your
+  lives run out, or end the game there.
 - **Random mode**: a brand-new maze every level (press **N** or the new-maze
   button to roll another one).
 - **Star traps**: eat both bonus belts in a level to earn a trap you can drop
