@@ -150,6 +150,9 @@ pub enum Event {
     TrapEarned,
     TrapDeployed,
     TrapKill,
+    ShieldEarned,
+    ShieldUp,
+    ShieldBlock,
 }
 
 pub struct Game {
@@ -188,6 +191,12 @@ pub struct Game {
     pub fruit_level: u32,
     pub notice: Option<(String, f32)>,
     pub trap_kills: u32,
+    /// shields carried (earned by catching all four chasers on one pill)
+    pub shields_held: u32,
+    /// seconds of shield left (0 = off)
+    pub shield_t: f32,
+    /// the shield has already blocked a chaser and is fading out
+    pub shield_hit: bool,
 }
 
 /// Seconds for an eaten chaser's eyes to fly home, revive in the pen and step
@@ -344,6 +353,9 @@ impl Game {
             fruit_level: 0,
             notice: None,
             trap_kills: 0,
+            shields_held: 0,
+            shield_t: 0.0,
+            shield_hit: false,
         };
         g.reset_actors();
         if demo {
@@ -370,6 +382,8 @@ impl Game {
 
     fn reset_actors(&mut self) {
         self.traps.clear();
+        self.shield_t = 0.0;
+        self.shield_hit = false;
         let py = self.maze.player_row as f32 + 0.5;
         self.player = Player { pos: vec2(14.0, py), dir: Dir::Left, face: Dir::Left, want: Dir::None, stall: 0.0, mouth: 0.0, moving: false };
         let mk = |pos: Vec2, dir: Dir, state: GState, home_x: f32| Ghost {
@@ -567,6 +581,12 @@ impl Game {
 
     fn step(&mut self, dt: f32) {
         let sp = self.spec();
+        if self.shield_t > 0.0 {
+            self.shield_t = (self.shield_t - dt).max(0.0);
+            if self.shield_t == 0.0 {
+                self.shield_hit = false;
+            }
+        }
         // scatter / chase timer (paused while the chasers are frightened)
         if self.fright_t > 0.0 {
             self.fright_t -= dt;
@@ -927,8 +947,17 @@ impl Game {
                 self.popups.push(Popup { pos, value: pts, t: EAT_PAUSE + 0.1, ghost: true });
                 self.burst(pos, col, 22, 6.0);
                 if self.combo == 4 {
-                    // all four on one power pill: a victory moment
-                    self.notice = Some(("ALL FOUR! CHAMPION!".to_string(), 3.2));
+                    // all four on one power pill: a victory moment and a shield
+                    let msg = if self.demo {
+                        "ALL FOUR! CHAMPION!"
+                    } else if self.shields_held < MAX_SHIELDS {
+                        self.shields_held += 1;
+                        self.events.push(Event::ShieldEarned);
+                        "ALL FOUR! SHIELD EARNED!"
+                    } else {
+                        "ALL FOUR! SHIELDS FULL"
+                    };
+                    self.notice = Some((msg.to_string(), 3.2));
                     for (k, c) in [[1.0, 0.85, 0.25], [0.45, 1.0, 0.82], [1.0, 0.5, 0.75]].iter().enumerate() {
                         self.burst(pos, *c, 26, 7.0 + k as f32 * 2.0);
                     }
@@ -937,6 +966,18 @@ impl Game {
                 self.phase = Phase::EatPause;
                 self.phase_t = EAT_PAUSE;
                 return;
+            } else if self.shield_t > 0.0 {
+                // the shield holds: the first block starts a short fade-out
+                if !self.shield_hit {
+                    self.shield_hit = true;
+                    self.shield_t = self.shield_t.min(SHIELD_AFTER_HIT);
+                    let pos = (g.pos + self.player.pos) * 0.5;
+                    self.burst(pos, [0.55, 0.95, 1.0], 24, 7.0);
+                    self.burst(pos, [1.0, 0.95, 0.6], 10, 4.0);
+                    self.shake = self.shake.max(0.35);
+                    self.events.push(Event::ShieldBlock);
+                }
+                continue;
             } else {
                 self.phase = Phase::Dying;
                 self.phase_t = 0.0;
@@ -971,6 +1012,19 @@ impl Game {
             }
         }
         self.check_traps();
+    }
+
+    /// Switch on a carried shield (E / Shift / LB-RB / shield button).
+    pub fn activate_shield(&mut self) -> bool {
+        if self.phase != Phase::Playing || self.shields_held == 0 || self.shield_t > 0.0 || self.demo {
+            return false;
+        }
+        self.shields_held -= 1;
+        self.shield_t = SHIELD_TIME;
+        self.shield_hit = false;
+        self.burst(self.player.pos, [0.55, 0.95, 1.0], 20, 5.0);
+        self.events.push(Event::ShieldUp);
+        true
     }
 
     /// Drop a star trap on the tile behind the hero (Space / trap button).

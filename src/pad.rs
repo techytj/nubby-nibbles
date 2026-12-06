@@ -24,6 +24,8 @@ pub struct PadState {
     pub start: bool,
     /// Back / View / Share / Create
     pub select: bool,
+    /// LB / RB on Xbox, L1 / R1 on PlayStation (either)
+    pub bumper: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,6 +107,7 @@ pub fn pressed(now: &PadState, prev: &PadState) -> PadState {
         face_other: now.face_other && !prev.face_other,
         start: now.start && !prev.start,
         select: now.select && !prev.select,
+        bumper: now.bumper && !prev.bumper,
     }
 }
 
@@ -127,6 +130,8 @@ mod linux {
     const BTN_NORTH: u16 = 0x133;
     const BTN_WEST: u16 = 0x134;
     const BTN_SELECT: u16 = 0x13a;
+    const BTN_TL: u16 = 0x136;
+    const BTN_TR: u16 = 0x137;
     const BTN_START: u16 = 0x13b;
     const BTN_DPAD_UP: u16 = 0x220;
     const BTN_DPAD_DOWN: u16 = 0x221;
@@ -205,6 +210,7 @@ mod linux {
                     BTN_EAST => self.keys.east = down,
                     BTN_NORTH | BTN_WEST => self.keys.face_other = down,
                     BTN_SELECT => self.keys.select = down,
+                    BTN_TL | BTN_TR => self.keys.bumper = down,
                     BTN_START => self.keys.start = down,
                     BTN_DPAD_UP => self.dpad.0 = down,
                     BTN_DPAD_DOWN => self.dpad.1 = down,
@@ -301,6 +307,7 @@ mod linux {
                 s.face_other |= t.face_other;
                 s.start |= t.start;
                 s.select |= t.select;
+                s.bumper |= t.bumper;
             }
             (s, self.devs.first().map(|d| d.name.clone()))
         }
@@ -349,6 +356,7 @@ mod win {
                 s.face_other |= pad.is_pressed(Button::North) || pad.is_pressed(Button::West);
                 s.start |= pad.is_pressed(Button::Start);
                 s.select |= pad.is_pressed(Button::Select);
+                s.bumper |= pad.is_pressed(Button::LeftTrigger) || pad.is_pressed(Button::RightTrigger);
             }
             (s, name)
         }

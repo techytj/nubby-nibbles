@@ -51,7 +51,7 @@ enum Screen {
     Scores,
     /// sound test: hear every sound in the game
     Sounds,
-    /// settings: sound theme, sound on/off, sound test
+    /// settings: starting lives, sound on/off, sound test
     Settings,
 }
 
@@ -79,6 +79,8 @@ struct Input {
     pause: bool,
     mute: bool,
     deploy: bool,
+    /// switch on a carried shield
+    shield: bool,
     tap: Option<Vec2>,
     /// arrow keys only (up, down, left, right), for the initials screen
     arrows: [bool; 4],
@@ -118,6 +120,7 @@ struct App {
     pause_btn: Rect,
     mute_btn: Rect,
     trap_btn: Rect,
+    shield_btn: Rect,
     new_maze_btn: Rect,
     boards: scores::Boards,
     entry: Option<NameEntry>,
@@ -133,6 +136,8 @@ struct App {
     sound_buttons: Vec<(Rect, usize)>,
     /// settings: highlighted row and the tap targets
     set_sel: usize,
+    /// starting lives choice (index into LIVES_CHOICES; 3 lives on every launch)
+    lives_opt: usize,
     settings_buttons: Vec<(Rect, usize)>,
     test: Option<SelfTest>,
     seed: u64,
@@ -189,29 +194,8 @@ fn apply_pad(inp: &mut Input, screen: Screen, paused: bool, now: &pad::PadState,
     }
     if playing {
         inp.deploy |= p.south || p.face_other;
+        inp.shield |= p.bumper;
         inp.new_maze |= p.select;
-    }
-}
-
-fn settings_path() -> Option<std::path::PathBuf> {
-    hiscore_path().map(|p| p.with_file_name("settings.txt"))
-}
-
-/// The saved sound theme (0 arcade, 1 rock); arcade when nothing is saved.
-fn load_theme() -> usize {
-    settings_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("theme=").map(|v| v.trim().to_string())))
-        .and_then(|v| audio::THEMES.iter().position(|t| t.eq_ignore_ascii_case(&v)))
-        .unwrap_or(0)
-}
-
-fn save_theme(theme: usize) {
-    if let Some(p) = settings_path() {
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(p, format!("theme={}\n", audio::THEMES[theme].to_lowercase()));
     }
 }
 
@@ -263,6 +247,8 @@ impl App {
         // M and N are letters while typing initials
         inp.mute = is_key_pressed(KeyCode::M) && self.screen != Screen::Entry;
         inp.deploy = is_key_pressed(KeyCode::Space);
+        inp.shield = self.screen == Screen::Play
+            && (is_key_pressed(KeyCode::E) || is_key_pressed(KeyCode::LeftShift) || is_key_pressed(KeyCode::RightShift));
         inp.arrows = [KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right].map(is_key_pressed);
         inp.backspace = is_key_pressed(KeyCode::Backspace);
         inp.new_maze = is_key_pressed(KeyCode::N) && self.screen == Screen::Play;
@@ -310,6 +296,7 @@ impl App {
     fn start_game(&mut self, mode: Mode) {
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         self.game = Game::new(mode, self.seed, false);
+        self.game.lives = tables::LIVES_CHOICES[self.lives_opt];
         self.screen = Screen::Play;
         self.paused = false;
         self.audio.stop_all();
@@ -333,6 +320,10 @@ impl App {
                 Event::TrapEarned => self.audio.extra(),
                 Event::TrapDeployed => self.audio.select(),
                 Event::TrapKill => self.audio.eat_ghost(),
+                // the all-four award cue already plays for the catch itself
+                Event::ShieldEarned => {}
+                Event::ShieldUp => self.audio.shield_up(),
+                Event::ShieldBlock => self.audio.shield_block(),
             }
         }
         self.demo.events.clear();
@@ -517,6 +508,10 @@ impl App {
                 if (inp.deploy || tapped_trap) && self.game.phase == Phase::Playing {
                     self.game.deploy_trap();
                 }
+                let tapped_shield = inp.tap.map_or(false, |t| self.shield_btn.contains(t));
+                if (inp.shield || tapped_shield) && self.game.phase == Phase::Playing {
+                    self.game.activate_shield();
+                }
                 let mut left = dt;
                 while left > 0.0 {
                     let step = left.min(1.0 / 120.0);
@@ -608,6 +603,11 @@ impl App {
         self.mute_btn = m;
         self.trap_btn = if self.screen == Screen::Play && !matches!(self.game.phase, Phase::Intermission(_)) {
             render::draw_trap_button(&v, self.game.traps_held, get_time() as f32)
+        } else {
+            Rect::new(-10.0, -10.0, 0.0, 0.0)
+        };
+        self.shield_btn = if self.screen == Screen::Play && !matches!(self.game.phase, Phase::Intermission(_)) {
+            render::draw_shield_button(&v, self.game.shields_held, self.game.shield_t, get_time() as f32)
         } else {
             Rect::new(-10.0, -10.0, 0.0, 0.0)
         };
@@ -809,17 +809,15 @@ impl App {
         render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
     }
 
-    /// Pick a sound theme, play its power-pill sound as a preview and remember it.
-    fn choose_theme(&mut self, t: usize) {
-        self.audio.set_theme(t);
-        self.audio.power_up();
-        if self.test.is_none() {
-            save_theme(self.audio.theme);
-        }
+    /// Step the starting-lives choice (3, 5 or 7) by `step`.
+    fn step_lives(&mut self, step: i32) {
+        let n = tables::LIVES_CHOICES.len() as i32;
+        self.lives_opt = (self.lives_opt as i32 + step).rem_euclid(n) as usize;
+        self.audio.select();
     }
 
     fn update_settings(&mut self, inp: &Input) {
-        const ROWS: usize = 4; // theme, sound on/off, sound test, back
+        const ROWS: usize = 4; // starting lives, sound on/off, sound test, back
         if inp.menu_up {
             self.set_sel = (self.set_sel + ROWS - 1) % ROWS;
             self.audio.select();
@@ -828,12 +826,11 @@ impl App {
             self.set_sel = (self.set_sel + 1) % ROWS;
             self.audio.select();
         }
-        let n = audio::THEMES.len();
         if self.set_sel == 0 && inp.arrows[2] {
-            self.choose_theme((self.audio.theme + n - 1) % n);
+            self.step_lives(-1);
         }
         if self.set_sel == 0 && inp.arrows[3] {
-            self.choose_theme((self.audio.theme + 1) % n);
+            self.step_lives(1);
         }
         let mut act = if inp.start { Some(self.set_sel) } else { None };
         if inp.pause {
@@ -844,12 +841,13 @@ impl App {
             act = Some(i);
         }
         match act {
-            // tap a theme card (10 + theme), or Enter on the theme row to step through them
+            // tap a lives chip (10 + choice), or Enter on the lives row to step through them
             Some(i) if i >= 10 => {
                 self.set_sel = 0;
-                self.choose_theme(i - 10);
+                self.lives_opt = (i - 10).min(tables::LIVES_CHOICES.len() - 1);
+                self.audio.select();
             }
-            Some(0) => self.choose_theme((self.audio.theme + 1) % n),
+            Some(0) => self.step_lives(1),
             Some(1) => {
                 self.set_sel = 1;
                 self.audio.toggle_mute();
@@ -881,56 +879,42 @@ impl App {
         let c = v.row(14.0, 1.0);
         font::centered("SETTINGS", c.x, c.y, px * 2.2, gold, 1.4);
 
-        // sound theme: two cards side by side
-        let c = v.row(14.0, 5.0);
-        font::centered("SOUND THEME", c.x, c.y, px * 1.05, if self.set_sel == 0 { WHITE } else { Color::new(0.75, 0.8, 1.0, 0.9) }, 0.6);
-        let cards = [
-            ("ARCADE", "CLASSIC BLIPS,", "SWEEPS AND BELLS", Color::new(0.4, 0.75, 1.0, 1.0)),
-            ("ROCK", "GUITARS, DRUMS,", "BASS AND HORNS", Color::new(1.0, 0.55, 0.25, 1.0)),
-        ];
-        for (k, (name, l1, l2, edge)) in cards.into_iter().enumerate() {
-            let top = v.row(3.0 + k as f32 * 11.25, 6.6);
-            let r = Rect::new(top.x, top.y, ts * 10.75, ts * 6.4);
-            let chosen = self.audio.theme == k;
+        let dim = Color::new(0.75, 0.8, 1.0, 0.9);
+        // starting lives: three chips, the chosen one lit
+        let c = v.row(14.0, 4.4);
+        font::centered("STARTING LIVES", c.x, c.y, px * 1.05, if self.set_sel == 0 { WHITE } else { dim }, 0.6);
+        let coral = Color::new(1.0, 0.5, 0.45, 1.0);
+        for (k, n) in tables::LIVES_CHOICES.iter().enumerate() {
+            let top = v.row(3.0 + k as f32 * 7.6, 6.2);
+            let r = Rect::new(top.x, top.y, ts * 6.8, ts * 3.6);
+            let chosen = self.lives_opt == k;
             let focus = chosen && self.set_sel == 0;
-            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(edge.r * 0.14, edge.g * 0.13, edge.b * 0.18, if chosen { 0.92 } else { 0.5 }));
+            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(coral.r * 0.14, coral.g * 0.1, coral.b * 0.14, if chosen { 0.92 } else { 0.5 }));
             if chosen {
                 for q in 0..3 {
                     let g = q as f32 * ts * 0.12;
                     let a = (0.5 - q as f32 * 0.15) * if focus { 0.6 + 0.4 * pulse } else { 0.55 };
-                    draw_rectangle_lines(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g, ts * 0.1, Color::new(edge.r, edge.g, edge.b, a));
+                    draw_rectangle_lines(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g, ts * 0.1, Color::new(coral.r, coral.g, coral.b, a));
                 }
             }
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.08, Color::new(edge.r, edge.g, edge.b, if chosen { 1.0 } else { 0.4 }));
-            // a little emblem: a square wave for arcade, a lightning bolt for rock
-            let (ex, ey, es) = (r.x + r.w / 2.0, r.y + ts * 1.35, ts * 0.75);
-            let ec = Color::new(edge.r, edge.g, edge.b, if chosen { 1.0 } else { 0.55 });
-            if k == 0 {
-                let pts = [(-1.0, 0.4), (-0.6, 0.4), (-0.6, -0.4), (-0.1, -0.4), (-0.1, 0.4), (0.4, 0.4), (0.4, -0.4), (0.9, -0.4), (0.9, 0.4), (1.1, 0.4)];
-                for w in pts.windows(2) {
-                    draw_line(ex + w[0].0 * es, ey + w[0].1 * es, ex + w[1].0 * es, ey + w[1].1 * es, ts * 0.12, ec);
-                }
-            } else {
-                let p = |x: f32, y: f32| vec2(ex + x * es, ey + y * es);
-                draw_triangle(p(0.25, -0.75), p(-0.45, 0.12), p(0.05, 0.12), ec);
-                draw_triangle(p(-0.05, -0.12), p(0.45, -0.12), p(-0.25, 0.75), ec);
-                draw_rectangle(ex - 0.2 * es, ey - 0.12 * es, 0.4 * es, 0.24 * es, ec);
-            }
-            let name_c = if chosen { WHITE } else { Color::new(0.8, 0.82, 0.92, 1.0) };
-            font::centered(name, r.x + r.w / 2.0, r.y + ts * 2.25, px * 1.4, name_c, if chosen { 1.0 } else { 0.0 });
-            font::centered(l1, r.x + r.w / 2.0, r.y + ts * 3.9, px * 0.62, Color::new(edge.r, edge.g, edge.b, 0.9), 0.0);
-            font::centered(l2, r.x + r.w / 2.0, r.y + ts * 4.65, px * 0.62, Color::new(edge.r, edge.g, edge.b, 0.9), 0.0);
-            if chosen {
-                font::centered("SELECTED", r.x + r.w / 2.0, r.y + ts * 5.55, px * 0.6, gold, 0.6);
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.08, Color::new(coral.r, coral.g, coral.b, if chosen { 1.0 } else { 0.4 }));
+            let label = n.to_string();
+            font::centered(&label, r.x + r.w / 2.0, r.y + ts * 0.75, px * 1.5, if chosen { WHITE } else { Color::new(0.8, 0.82, 0.92, 1.0) }, if chosen { 1.0 } else { 0.0 });
+            // a row of little Nubbys, one per life
+            let hr = ts * 0.26;
+            let gap = (r.w - ts * 0.8) / *n as f32;
+            for j in 0..*n {
+                let hx = r.x + ts * 0.4 + gap * (j as f32 + 0.5);
+                render::draw_hero(vec2(hx, r.y + ts * 2.75), hr.min(gap * 0.42), Dir::Right, 0.6, 1.0, 0.0);
             }
             self.settings_buttons.push((r, 10 + k));
         }
-        let c = v.row(14.0, 13.6);
-        font::centered("TAP A THEME, OR USE LEFT AND RIGHT", c.x, c.y, px * 0.7, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
+        let c = v.row(14.0, 10.5);
+        font::centered("3 IS THE DEFAULT EVERY TIME THE GAME OPENS", c.x, c.y, px * 0.62, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
 
         // sound on/off, sound test, back
         let snd = if self.audio.muted { "SOUND: OFF" } else { "SOUND: ON" };
-        let rows = [(snd, 1usize, gold, 15.6), ("SOUND TEST", 2, mint, 18.9), ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 25.0)];
+        let rows = [(snd, 1usize, gold, 12.4), ("SOUND TEST", 2, mint, 15.7), ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 21.6)];
         for (label, id, edge, row) in rows {
             let top = v.row(if id == 3 { 9.0 } else { 3.0 }, row);
             let w = if id == 3 { 10.0 } else { 22.0 };
@@ -938,8 +922,10 @@ impl App {
             self.panel_button(r, label, edge, self.set_sel == id, px);
             self.settings_buttons.push((r, id));
         }
-        let c = v.row(14.0, 21.9);
-        font::centered("HEAR EVERY SOUND IN THE CHOSEN THEME", c.x, c.y, px * 0.7, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
+        let c = v.row(14.0, 18.8);
+        font::centered("HEAR EVERY SOUND IN THE GAME", c.x, c.y, px * 0.7, dim, 0.0);
+        let hp = v.row(14.0, 26.5);
+        render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
     }
 
     fn open_sounds(&mut self) {
@@ -979,7 +965,7 @@ impl App {
         if inp.menu_down {
             self.sound_sel = (self.sound_sel + 1) % n;
         }
-        // left / right hop between the two arcade columns
+        // left / right hop between the two game-sound columns
         if inp.arrows[2] && self.sound_sel >= a + half {
             self.sound_sel -= half;
         }
@@ -996,9 +982,9 @@ impl App {
             Some(100) => back = true,
             Some(101) => self.stop_cue(),
             Some(102) => {
-                let t = (self.audio.theme + 1) % audio::THEMES.len();
-                self.choose_theme(t);
-                self.sound_now = None;
+                self.stop_cue();
+                self.audio.toggle_mute();
+                self.audio.select();
             }
             Some(i) => pick = Some(i),
             None => {}
@@ -1076,8 +1062,8 @@ impl App {
         font::centered("POWER PILL SOUNDS", c.x, c.y, px * 1.05, gold, 0.8);
         for i in 0..jukebox::ANTHEM_COUNT {
             let cue = &jukebox::CUES[i];
-            let top = v.row(3.0, 4.6 + i as f32 * 1.95);
-            let r = Rect::new(top.x, top.y, ts * 22.0, ts * 1.72);
+            let top = v.row(3.0, 4.5 + i as f32 * 1.85);
+            let r = Rect::new(top.x, top.y, ts * 22.0, ts * 1.65);
             let sel = self.sound_sel == i;
             let playing = self.sound_now == Some(i);
             let edge = if cue.kind == jukebox::Kind::Award { gold } else { Color::new(1.0, 0.6, 0.3, 1.0) };
@@ -1099,8 +1085,8 @@ impl App {
             self.sound_buttons.push((r, i));
         }
 
-        // the arcade sounds: two columns
-        let c = v.row(14.0, 16.55);
+        // the game sounds: two columns
+        let c = v.row(14.0, 15.95);
         font::centered("GAME SOUNDS", c.x, c.y, px * 1.05, sky, 0.8);
         let a = jukebox::ANTHEM_COUNT;
         let half = (jukebox::CUES.len() - a) / 2;
@@ -1108,8 +1094,8 @@ impl App {
             let i = a + j;
             let cue = &jukebox::CUES[i];
             let (col, row) = (j / half, j % half);
-            let top = v.row(3.0 + col as f32 * 11.25, 17.8 + row as f32 * 1.95);
-            let r = Rect::new(top.x, top.y, ts * 10.75, ts * 1.6);
+            let top = v.row(3.0 + col as f32 * 11.25, 17.0 + row as f32 * 1.8);
+            let r = Rect::new(top.x, top.y, ts * 10.75, ts * 1.5);
             let sel = self.sound_sel == i;
             let playing = self.sound_now == Some(i);
             row_box(r, sky, sel, playing);
@@ -1128,7 +1114,7 @@ impl App {
         }
 
         // status line
-        let c = v.row(14.0, 27.9);
+        let c = v.row(14.0, 28.55);
         if self.audio.muted {
             let blink = (t * 2.0).floor() as i32 % 2 == 0;
             if blink {
@@ -1142,8 +1128,7 @@ impl App {
         }
 
         // stop, sound on/off and back
-        let sound_label = format!("THEME: {}", audio::THEMES[self.audio.theme]);
-        let sound_label = sound_label.as_str();
+        let sound_label = if self.audio.muted { "SOUND OFF" } else { "SOUND ON" };
         for (k, (label, id, edge)) in [("STOP", 101usize, Color::new(1.0, 0.42, 0.42, 1.0)), (sound_label, 102, gold), ("BACK", 100, mint)].into_iter().enumerate() {
             let top = v.row(3.0 + k as f32 * 7.5, 30.0);
             let r = Rect::new(top.x, top.y, ts * 7.0, ts * 2.3);
@@ -1291,9 +1276,9 @@ impl App {
         }
         let c = v.row(14.0, 30.7);
         let pad_help = self.pad.brand().map(|b| match b {
-            pad::Brand::Xbox => ("XBOX CONTROLLER: D-PAD OR STICK TO MOVE", "A SELECT / TRAP   B BACK   MENU PAUSE"),
-            pad::Brand::PlayStation => ("PLAYSTATION CONTROLLER: D-PAD OR STICK", "CROSS SELECT / TRAP   CIRCLE BACK   OPTIONS PAUSE"),
-            pad::Brand::Other => ("CONTROLLER: D-PAD OR STICK TO MOVE", "SOUTH SELECT / TRAP   EAST BACK   START PAUSE"),
+            pad::Brand::Xbox => ("XBOX CONTROLLER: D-PAD OR STICK TO MOVE", "A SELECT / TRAP   LB/RB SHIELD   B BACK   MENU PAUSE"),
+            pad::Brand::PlayStation => ("PLAYSTATION CONTROLLER: D-PAD OR STICK", "CROSS SELECT / TRAP   L1/R1 SHIELD   CIRCLE BACK   OPTIONS PAUSE"),
+            pad::Brand::Other => ("CONTROLLER: D-PAD OR STICK TO MOVE", "SOUTH SELECT / TRAP   BUMPER SHIELD   EAST BACK   START PAUSE"),
         });
         if let Some((l1, l2)) = pad_help {
             let pc = Color::new(0.45, 1.0, 0.82, 0.9);
@@ -1305,7 +1290,7 @@ impl App {
         } else {
         font::centered("ARROWS / WASD / SWIPE TO MOVE", c.x, c.y, px * 0.8, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
         let c = v.row(14.0, 32.1);
-        font::centered("SPACE DROP TRAP  P PAUSE  M SOUND", c.x, c.y, px * 0.8, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
+        font::centered("SPACE TRAP  E SHIELD  P PAUSE  M SOUND", c.x, c.y, px * 0.8, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
         }
         let c = v.row(14.0, 33.8);
         let hs = format!("BEST  CLASSIC {}   RANDOM {}", self.hi[0], self.hi[1]);
@@ -1460,15 +1445,24 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     }
     app.update(enter, 1.0 / 60.0);
     let settings = app.screen == Screen::Settings;
-    // theme chooser: right picks rock, left goes back to arcade
-    let start_theme = app.audio.theme;
+    // starting lives: 3 by default, right steps to 5 then 7, a new game starts with that many
+    let rock_only = audio::THEMES == ["ROCK"];
     let right = Input { arrows: [false, false, false, true], ..Input::default() };
-    let left = Input { arrows: [false, false, true, false], ..Input::default() };
+    let default3 = app.lives_opt == 0 && tables::LIVES_CHOICES[app.lives_opt] == 3 && app.set_sel == 0;
     app.update(right, 1.0 / 60.0);
-    let to_rock = app.audio.theme == 1;
-    app.update(left, 1.0 / 60.0);
-    let to_arcade = app.audio.theme == 0;
-    app.audio.set_theme(start_theme);
+    let five = tables::LIVES_CHOICES[app.lives_opt] == 5;
+    app.update(right, 1.0 / 60.0);
+    let seven = tables::LIVES_CHOICES[app.lives_opt] == 7;
+    let saved_game = std::mem::replace(&mut app.game, Game::new(Mode::Classic, 1, false));
+    let muted = app.audio.muted;
+    app.start_game(Mode::Classic);
+    let game7 = app.game.lives == 7;
+    app.game = saved_game;
+    app.audio.muted = muted;
+    app.screen = Screen::Settings;
+    app.update(right, 1.0 / 60.0);
+    let wrap3 = app.lives_opt == 0;
+    let lives_ok = default3 && five && seven && game7 && wrap3;
     app.update(down, 1.0 / 60.0);
     app.update(down, 1.0 / 60.0);
     app.update(enter, 1.0 / 60.0);
@@ -1487,13 +1481,13 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     let back = back_settings && app.screen == Screen::Title;
     app.screen = saved.0;
     app.menu = saved.1;
-    let ok = settings && to_rock && to_arcade && opened && hit && anthem && stopped && back && listed == 16;
+    let ok = settings && rock_only && lives_ok && opened && hit && anthem && stopped && back && listed == 18;
     (
         "sound-test",
         ok,
         format!(
-            "title SETTINGS opens {}; theme chooser right->ROCK {}, left->ARCADE {}; SOUND TEST opens {}; {} sounds listed; Enter plays the power-pill sound {}; power music loop starts {} and stops when chosen again {}; Esc steps back to settings then the title {}",
-            settings, to_rock, to_arcade, opened, listed, hit, anthem, stopped, back
+            "title SETTINGS opens {}; rock sounds only, no theme picker {}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {}; SOUND TEST opens {}; {} sounds listed; Enter plays the power-pill sound {}; power music loop starts {} and stops when chosen again {}; Esc steps back to settings then the title {}",
+            settings, rock_only, lives_ok, opened, listed, hit, anthem, stopped, back
         ),
     )
 }
@@ -1522,6 +1516,8 @@ fn controller_check() -> (&'static str, bool, String) {
     let set_b = run(Screen::Settings, false, b, none);
     let e_b = run(Screen::Entry, false, b, none);
     let p_sel = run(Screen::Play, false, sel, none);
+    let p_lb = run(Screen::Play, false, PadState { bumper: true, ..none }, none);
+    let t_lb = run(Screen::Title, false, PadState { bumper: true, ..none }, none);
     let held = run(Screen::Play, false, left, left);
     let fresh = run(Screen::Title, false, PadState { down: true, ..none }, none);
     let repeat = run(Screen::Title, false, a, a);
@@ -1533,6 +1529,7 @@ fn controller_check() -> (&'static str, bool, String) {
         ("A confirms on title", t_a.start),
         ("A drops trap in play", p_a.deploy),
         ("X/Y drop trap in play", p_x.deploy && !p_x.start),
+        ("LB/RB switch on shield in play only", p_lb.shield && !p_lb.deploy && !t_lb.shield),
         ("Start pauses in play", p_st.pause),
         ("B does not pause mid-play", !p_b.pause),
         ("B resumes from pause menu", pm_b.pause),
@@ -1666,6 +1663,64 @@ fn finish_self_test(app: &App) {
     let hits = ag.events.iter().filter(|e| matches!(e, game::Event::GhostEaten)).count();
     let champ = ag.notice.as_ref().map_or(false, |n| n.0.starts_with("ALL FOUR"));
     let all_four_ok = hits == 4 && ag.combo == 4 && champ;
+    // shield: earned by the all-four catch, lasts 5 s, blocks a chaser and then
+    // fades 1 s after that first block; without it the same touch is fatal
+    let earned_shield = ag.shields_held == 1 && ag.notice.as_ref().map_or(false, |n| n.0.contains("SHIELD"));
+    let shield_check = |hit_at: Option<f32>| -> (bool, f32, bool, bool) {
+        let mut sg = Game::new(Mode::Classic, 13, false);
+        sg.phase = Phase::Playing;
+        sg.shields_held = 1;
+        let on = sg.activate_shield();
+        let dt = 1.0 / 120.0;
+        let mut t = 0.0;
+        let mut blocked = false;
+        let mut block_t = 0.0;
+        while sg.shield_t > 0.0 && t < 10.0 {
+            if let Some(h) = hit_at {
+                if t >= h && !blocked {
+                    // put the first chaser (not frightened) right on the hero
+                    sg.ghosts[0].state = GState::Active;
+                    sg.ghosts[0].fright = false;
+                    sg.ghosts[0].pos = sg.player.pos;
+                }
+            }
+            sg.update(dt);
+            t += dt;
+            if sg.events.iter().any(|e| matches!(e, game::Event::ShieldBlock)) && !blocked {
+                blocked = true;
+                block_t = t;
+            }
+            if sg.phase == Phase::Dying {
+                break;
+            }
+            if blocked && t > block_t + 0.05 {
+                // keep the chaser away after the block so the timer runs out cleanly
+                sg.ghosts[0].pos = vec2(1.5, 1.5);
+            }
+        }
+        let alive = sg.phase != Phase::Dying;
+        let after = if blocked { t - block_t } else { t };
+        (on, after, blocked, alive)
+    };
+    let (on5, full, _, alive5) = shield_check(None);
+    let (on_hit, fade, blocked, alive_hit) = shield_check(Some(1.0));
+    let mut ng = Game::new(Mode::Classic, 13, false);
+    ng.phase = Phase::Playing;
+    ng.ghosts[0].state = GState::Active;
+    ng.ghosts[0].fright = false;
+    ng.ghosts[0].pos = ng.player.pos;
+    ng.update(1.0 / 120.0);
+    let unshielded_dies = ng.phase == Phase::Dying;
+    let mut cap = Game::new(Mode::Classic, 13, false);
+    cap.phase = Phase::Playing;
+    let none_held = !cap.activate_shield();
+    let shield_ok = earned_shield && on5 && (full - tables::SHIELD_TIME).abs() < 0.05 && alive5
+        && on_hit && blocked && alive_hit && (fade - tables::SHIELD_AFTER_HIT).abs() < 0.05
+        && unshielded_dies && none_held;
+    let shield_detail = format!(
+        "all four on one pill earns a shield: {}; shield lasts {:.2}s untouched; blocks a chaser: {} (hero alive {}), then fades {:.2}s later; without a shield the same touch is fatal: {}; can't switch on with none held: {}",
+        earned_shield, full, blocked, alive_hit, fade, unshielded_dies, none_held
+    );
     // pill timing: arcade-style table, frozen during each catch pause, plus a catch bonus
     let mut fg = Game::new(Mode::Classic, 11, false);
     fg.fright_t = 1.0;
@@ -1704,9 +1759,10 @@ fn finish_self_test(app: &App) {
         ("hud", t.hud_frames > 30, format!("score, high score, mode, level, lives and bonus row drawn on {} frames", t.hud_frames)),
         ("chasers", chasers_out >= 2, format!("{} of 4 chasers left the pen and roam the maze", chasers_out)),
         ("mazes", maze_ok, maze_detail),
-        ("sound", app.audio.per_theme() == vec![21, 21] && all_four_ok, format!("{} synthesised sounds loaded, {:?} per theme (ARCADE, ROCK): chomp pair, 4 background loops, power-pill sound, power music, 3 rising chaser hits, all-four award, eyes, belt, trap strike, death, extra life, game start, select, level clear, story theme; all four chasers on one pill gave {} chaser cues, combo {}, champion notice {}; muted during the test", app.audio.loaded(), app.audio.per_theme(), hits, ag.combo, champ)),
+        ("sound", app.audio.per_theme() == vec![23] && all_four_ok, format!("{} synthesised sounds loaded, {:?} in the rock sound set: chomp pair, 4 background loops, power-pill sound, power music, 3 rising chaser hits, all-four award, eyes, belt, trap strike, death, extra life, game start, select, level clear, story theme, shield up, shield block; all four chasers on one pill gave {} chaser cues, combo {}, champion notice {}; muted during the test", app.audio.loaded(), app.audio.per_theme(), hits, ag.combo, champ)),
         ("story", story_ok, story_detail),
         ("traps", trap_ok, trap_detail),
+        ("shield", shield_ok, shield_detail),
         ("timing", timing_ok, timing_detail),
         (t.extra[0].0, t.extra[0].1, t.extra[0].2.clone()),
         (t.extra[1].0, t.extra[1].1, t.extra[1].2.clone()),
@@ -1765,7 +1821,7 @@ async fn game_main() {
         // developer aid: write the anthem cues as WAV files for listening
         let _ = std::fs::create_dir_all(&dir);
         let t0 = std::time::Instant::now();
-        for (theme, raw) in [("arcade", audio::arcade_raw()), ("rock", audio::rock_raw())] {
+        for (theme, raw) in [("rock", audio::rock_raw())] {
             let d = format!("{}/{}", dir, theme);
             let _ = std::fs::create_dir_all(&d);
             for (name, v) in raw.named() {
@@ -1853,8 +1909,7 @@ async fn game_main() {
         return;
     }
 
-    let theme = if check_mode { 0 } else { load_theme() };
-    let mut audio = Audio::new(theme).await;
+    let mut audio = Audio::new().await;
     if check_mode {
         // sounds are built and loaded exactly as in play, but kept silent
         audio.muted = true;
@@ -1876,6 +1931,7 @@ async fn game_main() {
         pause_btn: Rect::new(0.0, 0.0, 0.0, 0.0),
         mute_btn: Rect::new(0.0, 0.0, 0.0, 0.0),
         trap_btn: Rect::new(-10.0, -10.0, 0.0, 0.0),
+        shield_btn: Rect::new(-10.0, -10.0, 0.0, 0.0),
         new_maze_btn: Rect::new(-10.0, -10.0, 0.0, 0.0),
         boards: if check_mode { scores::Boards::empty() } else { scores::Boards::load() },
         entry: None,
@@ -1888,6 +1944,7 @@ async fn game_main() {
         sound_t: 0.0,
         sound_buttons: Vec::new(),
         set_sel: 0,
+        lives_opt: 0,
         settings_buttons: Vec::new(),
         test: test_path.map(|p| SelfTest { path: p, frame: 0, started: false, play_t: 0.0, start_dots: 0, hud_frames: 0, script_done: false, pause_log: Vec::new(), pause_ok: true, title_quit: (false, String::new()), extra: Vec::new() }),
         seed,
@@ -1915,9 +1972,6 @@ async fn game_main() {
             app.screen = Screen::Title;
         } else if which == "settings" {
             app.screen = Screen::Settings;
-            if args.iter().any(|a| a == "--rock") {
-                app.audio.set_theme(1);
-            }
         } else if which == "sounds" {
             app.screen = Screen::Sounds;
             app.sound_sel = 1;
@@ -1960,6 +2014,18 @@ async fn game_main() {
             app.game.level = lv.max(2) - 1;
             app.game.next_level();
             app.game.phase = Phase::Playing;
+        }
+        if args.iter().any(|a| a == "--fright") {
+            // developer aid: show the chasers in their edible colours
+            app.game.fright_t = 4.0;
+            for gh in app.game.ghosts.iter_mut() {
+                gh.fright = gh.state == GState::Active;
+            }
+        }
+        if args.iter().any(|a| a == "--shield") {
+            // developer aid: show the shield switched on with one more in hand
+            app.game.shields_held = 2;
+            app.game.activate_shield();
         }
         if let Some(x) = arg("--hero-x").and_then(|v| v.parse::<f32>().ok()) {
             // developer aid: freeze the hero part-way through a tunnel
@@ -2042,6 +2108,23 @@ async fn game_main() {
         }
         app.hud_drawn = false;
         app.draw();
+        if args.iter().any(|a| a == "--ghost-preview") {
+            // developer aid: the four chasers drawn large, normal / frightened / flashing / eyes
+            clear_background(Color::new(0.03, 0.03, 0.08, 1.0));
+            let r = (screen_height() / 11.0).min(screen_width() / 16.5);
+            let tt = get_time() as f32;
+            let looks = [render::GhostLook::Normal, render::GhostLook::Fright { white: false }, render::GhostLook::Fright { white: true }, render::GhostLook::Eyes];
+            for i in 0..4 {
+                for (j, lk) in looks.iter().enumerate() {
+                    let d = [Dir::Right, Dir::Left, Dir::Up, Dir::Down][i];
+                    render::draw_ghost(vec2(r * 1.8 + j as f32 * r * 3.0, r * 1.6 + i as f32 * r * 2.7), r, game::ghost_rgb(i), *lk, d, tt + i as f32);
+                }
+            }
+            render::draw_hero(vec2(r * 13.6, r * 2.2), r, Dir::Left, 0.6, 1.0, 0.0);
+            render::draw_shield(vec2(r * 13.6, r * 6.2), r, Dir::Right, 0.6, tt, 4.0, false, false);
+            render::draw_hero(vec2(r * 13.6, r * 6.2), r, Dir::Right, 0.6, 1.0, 0.0);
+            render::draw_shield(vec2(r * 13.6, r * 6.2), r, Dir::Right, 0.6, tt, 4.0, false, true);
+        }
         if args.iter().any(|a| a == "--hero-preview") {
             // developer aid: the hero drawn large in every direction and mouth state
             clear_background(Color::new(0.03, 0.03, 0.08, 1.0));

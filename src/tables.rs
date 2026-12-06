@@ -20,6 +20,8 @@ pub const LEVEL_DONE_TIME: f32 = 2.8;
 pub const GAME_OVER_TIME: f32 = 3.5;
 pub const EXTRA_LIFE_AT: u32 = 10_000;
 pub const START_LIVES: u32 = 3;
+/// Lives the player can start with (picked in Settings; 3 every time the game opens).
+pub const LIVES_CHOICES: [u32; 3] = [3, 5, 7];
 pub const BONUS_AT: [usize; 2] = [70, 170];
 pub const BONUS_LIFETIME: f32 = 10.0;
 pub const FLASH_PERIOD: f32 = 14.0 / 60.0;
@@ -114,5 +116,13 @@ pub const FRUITS_PER_TRAP: u32 = 2;
 pub const MAX_TRAPS: u32 = 4;
 /// Points for a chaser caught in a star trap.
 pub const TRAP_POINTS: u32 = 500;
+
+/// Shield: earned by catching all four chasers on one power pill.
+/// Most shields the hero can carry at once.
+pub const MAX_SHIELDS: u32 = 3;
+/// Seconds a shield lasts once switched on.
+pub const SHIELD_TIME: f32 = 5.0;
+/// After the shield first blocks a chaser it fades out this many seconds later.
+pub const SHIELD_AFTER_HIT: f32 = 1.0;
 
 pub const BONUS_POINTS: [u32; 7] = [100, 200, 500, 700, 1000, 2000, 5000];

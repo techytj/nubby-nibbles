@@ -21,8 +21,8 @@ genre. The same values are in `mechanics.json` and in `src/tables.rs`.
 
 ## Scoring and lives
 Dot 10, power pellet 50, chasers 200/400/800/1600 per pellet, karate belt 100/200/500/700/1000/2000/5000
-(white, yellow, orange, green, blue, brown, black belt by level, in rank order; random from level 8). 3 lives, one extra
-life at 10,000. A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel, wanders and
+(white, yellow, orange, green, blue, brown, black belt by level, in rank order; random from level 8). 3 lives by default
+(3, 5 or 7 can be picked in Settings), one extra life at 10,000. A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel, wanders and
 leaves (about 10 s). (all estimated)
 
 ## Timers
@@ -79,36 +79,59 @@ steps off it). Placed traps are cleared when Nubby loses a life or the level end
 kept.
 (design values from the person's request; points estimated)
 
-## Sound themes
-All sounds are synthesised in the game. SETTINGS (on the title screen) offers two sound themes;
-the choice is remembered between sessions. ARCADE is the default.
-- ARCADE: classic blips, sweeps and bells. The power pill gives a rising sweep and a warbling
-  loop, eaten chasers give a rising gulp (higher for each), and all four give a bell fanfare.
-- ROCK: the same band for every sound (overdriven guitar, drums, bass, horns, lead guitar).
-  - Dots use the arcade chomp's two pitch glides (560 to 340 Hz falling, 340 to 560 Hz rising)
-    played as a plucked electric-acoustic guitar string.
-  - The background is a chugging one-bar groove that gets faster and tenser as the maze empties
-    (112 to 139 beats per minute).
-  - The power pill gives a chord-and-horn hit, then a 138 beats-per-minute anthem loop plays while
-    it lasts.
-  - Chaser hits climb in pitch, and all four trigger a victory fanfare.
-  - Eyes heading home play a tremolo lick, and a bonus belt plays a guitar lick.
-  - A trap strike is a whammy dive bomb, and losing a life is a dive bomb over falling chords.
-  - An extra life is a horn call, the game start is a two-bar intro, a level clear is a strummed
-    chord with a soaring note, and the story scenes play a ballad groove.
-In both themes the power music keeps playing while eaten chasers' eyes head home. Eating all four
-chasers on one power pill shows "ALL FOUR! CHAMPION!" with extra sparkle bursts and still scores
-1600.
+## Shield (power-up)
+Catch all four chasers on one power pill to earn a shield ("ALL FOUR! SHIELD EARNED!"); carry
+at most 3 ("ALL FOUR! SHIELDS FULL" when already holding 3). Press E or Shift, a bumper (LB / RB,
+L1 / R1), or tap the shield button (bottom row, left of the sound button) to switch one on.
+- While on, Nubby glows inside a cyan bubble with a rolling ripple and three orbiting sparks, and
+  the shield button shows a ring draining with the time left.
+- It lasts 5 s. Touching a chaser that isn't frightened doesn't cost a life: the shield blocks it
+  (spark burst, small screen shake, "shield block" sound) and then fades out 1 s later. Further
+  touches in that last second are also blocked.
+- In its last second, or after blocking, the bubble flickers to warn that it is about to drop.
+- Frightened chasers are still eaten as normal. A running shield is cleared when Nubby loses a life
+  or the level ends; carried shields are kept.
+(design values from the person's request; carry limit of 3 estimated)
+
+## The chasers
+The four chasers are shadow-ninja bullies from a rival dojo who torment Nubby: a hooded robe with a
+ragged hem, a black mask with glaring eyes and scowling brows, a black belt, hood-knot ribbons that
+stream behind them, and two fists that jab as they move. Every character's glow follows its own
+outline (Nubby's includes the mouth) instead of a plain circle.
+
+## Frightened chasers
+While a power pill is running the chasers turn a bold electric blue with a pulsing glow, raised
+brows, a wobbly mouth and their hands thrown up in fright, so they stand out across the maze. Near
+the end they flash white (with a red mouth) as before. Once eaten only the mask and eyes head home.
+(design from the person's request)
+
+## Sounds
+All sounds are synthesised in the game, played by the same rock band throughout (overdriven
+guitar, drums, bass, horns, lead guitar). There is no theme choice.
+- Dots use two pitch glides (560 to 340 Hz falling, 340 to 560 Hz rising) played as a plucked
+  electric-acoustic guitar string.
+- The background is a chugging one-bar groove that gets faster and tenser as the maze empties
+  (112 to 139 beats per minute).
+- The power pill gives a chord-and-horn hit, then a 138 beats-per-minute anthem loop plays while
+  it lasts, and keeps playing while eaten chasers' eyes head home.
+- Chaser hits climb in pitch, and all four trigger a victory fanfare ("ALL FOUR! SHIELD EARNED!",
+  still 1600 points, and a shield, see Shield).
+- Eyes heading home play a tremolo lick, and a bonus belt plays a guitar lick.
+- A trap strike is a whammy dive bomb, and losing a life is a dive bomb over falling chords.
+- An extra life is a horn call, the game start is a two-bar intro, a level clear is a strummed
+  chord with a soaring note, and the story scenes play a ballad groove.
+- Shield up is a guitar slide into a ringing chord; shield block is a muted chord stab.
 (design values from the person's request; all timings estimated)
 
 ## Settings and sound test
-SETTINGS has the sound theme cards (tap one, or use left and right), SOUND ON/OFF, SOUND TEST
-and BACK. SOUND TEST lists all 16 sounds of the chosen theme: power pill, power music, 1st, 2nd
+SETTINGS has STARTING LIVES (three cards, 3, 5 or 7; tap one, or use left and right; 3 every time
+the game opens and the choice applies to the next new game), SOUND ON/OFF, SOUND TEST and BACK.
+SOUND TEST lists all 18 sounds: power pill, power music, 1st, 2nd
 and 3rd chaser, all four, dot chomp, background, eyes home, bonus belt, trap strike, extra life,
-level clear, game start, lose a life and story theme.
+level clear, game start, lose a life, story theme, shield up and shield block.
 - Tap a sound, or use the arrows and Enter, to play it.
 - A playing loop stops when it is chosen again or with STOP.
-- THEME switches between the themes.
+- SOUND ON/OFF mutes or unmutes.
 - BACK or Esc returns to Settings.
 (design from the person's request)
 
@@ -120,6 +143,7 @@ touch, and are picked up when plugged in.
 - B / Circle: back in menus, resume from the pause menu, delete a letter when typing initials.
 - Menu / Options: pause.
 - X, Y / Square, Triangle: drop a star trap.
+- LB, RB / L1, R1: switch on a shield.
 - View / Share: new maze (Random mode).
 When a controller is connected, the title screen shows its button names. On Linux the game reads
 the kernel's standard gamepad events; on Windows it uses the gilrs library.

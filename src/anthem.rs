@@ -679,3 +679,24 @@ pub fn rock_story() -> Vec<f32> {
     }
     normalize(master(b, 1.15), 0.6)
 }
+
+/// Shield up: a rising guitar slide into a ringing chord with a cymbal swell.
+pub fn rock_shield_up() -> Vec<f32> {
+    let mut b = buffer(0.9);
+    mix(&mut b, 0.0, &lead(71.0, 0.22, |t| (t / 0.22) * 12.0), 0.7, false);
+    mix(&mut b, 0.2, &kick(), 0.7, false);
+    mix(&mut b, 0.2, &crash(23, 0.7), 0.3, false);
+    mix(&mut b, 0.2, &power_chord(47.0, 0.68, false), 0.4, false);
+    mix(&mut b, 0.2, &lead(83.0, 0.62, |_| 0.0), 0.55, false);
+    mix(&mut b, 0.2, &brass(83.0, 0.5), 0.3, false);
+    finish(normalize(master(b, 1.3), 0.72))
+}
+
+/// The shield blocks a chaser: a muted chord stab and a pick scrape.
+pub fn rock_shield_block() -> Vec<f32> {
+    let mut b = buffer(0.42);
+    mix(&mut b, 0.0, &snare(77), 0.6, false);
+    mix(&mut b, 0.0, &power_chord(52.0, 0.16, true), 0.6, false);
+    mix(&mut b, 0.0, &lead(91.0, 0.3, |t| -10.0 * (t / 0.3)), 0.4, false);
+    finish(normalize(master(b, 1.4), 0.7))
+}

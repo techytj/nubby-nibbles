@@ -18,6 +18,8 @@ pub enum Kind {
     Intro,
     Death,
     Story,
+    ShieldUp,
+    ShieldBlock,
 }
 
 pub struct Cue {
@@ -29,7 +31,7 @@ pub struct Cue {
 /// The first six are the power-pill sounds; the rest are the other game sounds.
 pub const ANTHEM_COUNT: usize = 6;
 
-pub const CUES: [Cue; 16] = [
+pub const CUES: [Cue; 18] = [
     Cue { name: "POWER PILL", note: "NUBBY POWERS UP", kind: Kind::PowerHit },
     Cue { name: "POWER MUSIC", note: "PLAYS WHILE POWERED UP", kind: Kind::Anthem },
     Cue { name: "1ST CHASER", note: "FIRST CATCH", kind: Kind::Hit(1) },
@@ -46,6 +48,8 @@ pub const CUES: [Cue; 16] = [
     Cue { name: "GAME START", note: "", kind: Kind::Intro },
     Cue { name: "LOSE A LIFE", note: "", kind: Kind::Death },
     Cue { name: "STORY THEME", note: "", kind: Kind::Story },
+    Cue { name: "SHIELD UP", note: "", kind: Kind::ShieldUp },
+    Cue { name: "SHIELD BLOCK", note: "", kind: Kind::ShieldBlock },
 ];
 
 /// How often the chomp repeats in the sound test, so it reads as eating a row of dots.
@@ -77,6 +81,8 @@ impl Kind {
             Kind::Clear => a.cue_secs("clear"),
             Kind::Intro => a.cue_secs("intro"),
             Kind::Death => a.cue_secs("death"),
+            Kind::ShieldUp => a.cue_secs("shield"),
+            Kind::ShieldBlock => a.cue_secs("block"),
             _ => f32::INFINITY,
         }
     }
@@ -95,6 +101,8 @@ pub fn play(a: &mut Audio, k: Kind) {
         Kind::Clear => a.clear(),
         Kind::Intro => a.intro(),
         Kind::Death => a.death(),
+        Kind::ShieldUp => a.shield_up(),
+        Kind::ShieldBlock => a.shield_block(),
         _ => {}
     }
 }

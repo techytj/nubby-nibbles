@@ -11,8 +11,12 @@ karate belts on the way from white to black.
   button to roll another one).
 - **Star traps**: eat both bonus belts in a level to earn a trap you can drop
   behind you.
+- **Shields**: catch all four chasers on one power pill to earn a shield. Switch
+  it on and Nubby glows inside a bubble that blocks one chaser for up to 5
+  seconds.
 - **Story scenes** between levels, a **top-10 leaderboard** for each mode, and
-  two **sound themes** (Arcade and Rock) in Settings.
+  an all-rock soundtrack.
+- **Pick your lives** in Settings: start with 3 (the default), 5 or 7.
 - Plays on **keyboard**, **touch / mouse**, or an **Xbox or PlayStation
   controller**.
 
@@ -49,6 +53,7 @@ proper graphics driver installed.
 | Back | Esc | B / Circle |
 | Pause | P or Esc | Menu / Options |
 | Drop a star trap | Space | A, X or Y / Cross, Square or Triangle |
+| Switch on a shield | E or Shift | LB or RB / L1 or R1 |
 | New maze (Random mode) | N | View / Share |
 | Sound on or off | M | — (use Settings) |
 

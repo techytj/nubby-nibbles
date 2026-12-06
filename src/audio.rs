@@ -1,7 +1,6 @@
 //! All sounds are synthesised at start-up into in-memory WAV files.
 
 use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
-use std::f32::consts::TAU;
 
 const SR: f32 = 22050.0;
 pub const SR_PUB: f32 = SR;
@@ -28,178 +27,6 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
     b
 }
 
-fn square(ph: f32, duty: f32) -> f32 {
-    if ph.fract() < duty {
-        1.0
-    } else {
-        -1.0
-    }
-}
-fn tri(ph: f32) -> f32 {
-    let f = ph.fract();
-    4.0 * (f - 0.5).abs() - 1.0
-}
-fn sine(ph: f32) -> f32 {
-    (ph * TAU).sin()
-}
-
-/// Render `secs` of audio where `f(t)` gives (frequency, amplitude, timbre 0=sine..1=square).
-fn render(secs: f32, mut f: impl FnMut(f32) -> (f32, f32, f32)) -> Vec<f32> {
-    let n = (secs * SR) as usize;
-    let mut out = Vec::with_capacity(n);
-    let mut ph = 0.0f32;
-    for i in 0..n {
-        let t = i as f32 / SR;
-        let (fr, amp, timbre) = f(t);
-        ph += fr / SR;
-        let s = sine(ph) * (1.0 - timbre) + square(ph, 0.5) * timbre * 0.6;
-        out.push(s * amp);
-    }
-    // soft edges to avoid clicks
-    let fade = (0.004 * SR) as usize;
-    for i in 0..fade.min(n / 2) {
-        let k = i as f32 / fade as f32;
-        out[i] *= k;
-        out[n - 1 - i] *= k;
-    }
-    out
-}
-
-/// Seamless loop: the phase is stretched so the waveform closes exactly.
-fn render_loop(secs: f32, freq: impl Fn(f32) -> f32, amp: f32, timbre: f32) -> Vec<f32> {
-    let n = (secs * SR) as usize;
-    let mut total = 0.0f32;
-    for i in 0..n {
-        total += freq(i as f32 / SR) / SR;
-    }
-    let k = total.round().max(1.0) / total;
-    let mut ph = 0.0f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        ph += freq(i as f32 / SR) / SR * k;
-        let s = sine(ph) * (1.0 - timbre) + tri(ph) * timbre;
-        out.push(s * amp);
-    }
-    out
-}
-
-fn note(m: f32) -> f32 {
-    440.0 * 2f32.powf((m - 69.0) / 12.0)
-}
-
-fn intro() -> Vec<f32> {
-    // An original bouncy start-up tune (two voices).
-    let step = 0.13;
-    let mel: [f32; 32] = [
-        76., 79., 83., 88., 86., 83., 79., 83., 74., 78., 81., 86., 84., 81., 78., 81., 76., 79., 83., 88., 91., 88., 86.,
-        83., 81., 83., 84., 86., 88., 0., 88., 0.,
-    ];
-    let bass: [f32; 8] = [40., 47., 38., 45., 40., 47., 45., 40.];
-    let n = (step * 32.0 * SR) as usize + (0.3 * SR) as usize;
-    let mut out = vec![0.0f32; n];
-    for (i, &m) in mel.iter().enumerate() {
-        if m == 0.0 {
-            continue;
-        }
-        let len = if i >= 28 { step * 2.0 } else { step };
-        let f = note(m);
-        let s0 = (i as f32 * step * SR) as usize;
-        for j in 0..(len * SR) as usize {
-            let t = j as f32 / SR;
-            let env = (1.0 - t / len).max(0.0).powf(0.6) * (t * 300.0).min(1.0);
-            let v = square(t * f, 0.25) * 0.16 * env + sine(t * f * 2.0) * 0.05 * env;
-            if s0 + j < n {
-                out[s0 + j] += v;
-            }
-        }
-    }
-    for (i, &m) in bass.iter().enumerate() {
-        let f = note(m);
-        for beat in 0..2 {
-            let s0 = ((i * 4 + beat * 2) as f32 * step * SR) as usize;
-            let len = step * 1.7;
-            for j in 0..(len * SR) as usize {
-                let t = j as f32 / SR;
-                let env = (1.0 - t / len).max(0.0) * (t * 300.0).min(1.0);
-                if s0 + j < n {
-                    out[s0 + j] += tri(t * f) * 0.28 * env;
-                }
-            }
-        }
-    }
-    out
-}
-
-fn death() -> Vec<f32> {
-    let mut out = Vec::new();
-    for i in 0..11 {
-        let i = i as f32;
-        let seg = render(0.105, |t| {
-            let k = t / 0.105;
-            let f = (820.0 - 55.0 * i) * (1.0 - 0.45 * k) + 40.0 * (t * 60.0).sin();
-            (f, 0.30 * (1.0 - 0.3 * k), 0.35)
-        });
-        out.extend(seg);
-    }
-    for _ in 0..2 {
-        out.extend(render(0.1, |t| (180.0 - 900.0 * t, 0.35 * (1.0 - t * 8.0).max(0.0), 0.8)));
-        out.extend(vec![0.0; (0.05 * SR) as usize]);
-    }
-    out
-}
-
-fn bell(freqs: &[f32], secs: f32, amp: f32) -> Vec<f32> {
-    let n = (secs * SR) as usize;
-    (0..n)
-        .map(|i| {
-            let t = i as f32 / SR;
-            let env = (-t * 6.0).exp() * (t * 400.0).min(1.0);
-            freqs.iter().map(|f| sine(t * f)).sum::<f32>() / freqs.len() as f32 * env * amp
-        })
-        .collect()
-}
-
-/// Calm, original pentatonic theme for the story acts (loops seamlessly).
-fn story_tune() -> Vec<f32> {
-    let step = 0.2;
-    // A minor pentatonic phrase, 32 steps; 0 = rest
-    let mel: [f32; 32] = [
-        69., 0., 72., 74., 76., 0., 74., 72., 69., 0., 67., 69., 72., 0., 0., 0., 76., 0., 79., 81., 79., 0., 76., 74., 72.,
-        0., 74., 76., 69., 0., 0., 0.,
-    ];
-    let n = (step * 32.0 * SR) as usize;
-    let mut out = vec![0.0f32; n];
-    let mut add = |start: f32, f: f32, len: f32, amp: f32, kind: u8| {
-        let s0 = (start * SR) as usize;
-        for j in 0..(len * SR) as usize {
-            let t = j as f32 / SR;
-            let env = (-t * if kind == 0 { 5.0 } else { 2.5 }).exp() * (t * 500.0).min(1.0);
-            let v = match kind {
-                0 => (tri(t * f) * 0.7 + sine(t * f * 2.0) * 0.3) * env,
-                1 => sine(t * f) * env,
-                _ => {
-                    let noise = ((j as f32 * 12.9898).sin() * 43758.547).fract() * 2.0 - 1.0;
-                    (sine(t * (90.0 - 60.0 * t)) * 0.8 + noise * 0.2) * (-t * 18.0).exp()
-                }
-            };
-            let i = (s0 + j) % n;
-            out[i] += v * amp;
-        }
-    };
-    for (i, &m) in mel.iter().enumerate() {
-        if m > 0.0 {
-            add(i as f32 * step, note(m), 0.9, 0.22, 0);
-        }
-    }
-    for (i, &m) in [45.0f32, 43.0, 41.0, 40.0].iter().enumerate() {
-        add(i as f32 * step * 8.0, note(m), step * 8.0, 0.25, 1);
-    }
-    for k in 0..8 {
-        add(k as f32 * step * 4.0, 0.0, 0.25, 0.35, 2);
-    }
-    out
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Loop {
     None,
@@ -209,8 +36,8 @@ pub enum Loop {
     Story,
 }
 
-/// The sound themes the player can choose in Settings.
-pub const THEMES: [&str; 2] = ["ARCADE", "ROCK"];
+/// The game's sound set (one rock band throughout).
+pub const THEMES: [&str; 1] = ["ROCK"];
 
 /// The raw samples of one theme, before loading.
 pub struct Raw {
@@ -229,6 +56,8 @@ pub struct Raw {
     pub select: Vec<f32>,
     pub clear: Vec<f32>,
     pub story: Vec<f32>,
+    pub shield_up: Vec<f32>,
+    pub shield_block: Vec<f32>,
 }
 
 impl Raw {
@@ -257,6 +86,8 @@ impl Raw {
             ("select", &self.select),
             ("level_clear", &self.clear),
             ("story", &self.story),
+            ("shield_up", &self.shield_up),
+            ("shield_block", &self.shield_block),
         ] {
             v.push((n.to_string(), s));
         }
@@ -264,67 +95,7 @@ impl Raw {
     }
 }
 
-/// The classic arcade theme: square and sine blips, sweeps and bells.
-pub fn arcade_raw() -> Raw {
-    let c1 = render(0.085, |t| (560.0 - 2600.0 * t, 0.32, 0.55));
-    let c2 = render(0.085, |t| (340.0 + 2600.0 * t, 0.32, 0.55));
-    let siren = (0..4)
-        .map(|k| {
-            let kf = k as f32;
-            let period = 0.42 - 0.05 * kf;
-            let lo = 360.0 + 70.0 * kf;
-            let hi = 720.0 + 110.0 * kf;
-            render_loop(
-                period,
-                move |t| {
-                    let x = t / period;
-                    let tri = 1.0 - (2.0 * x - 1.0).abs();
-                    lo + (hi - lo) * tri
-                },
-                0.14,
-                0.25,
-            )
-        })
-        .collect();
-    let gulp = |lift: f32| render(0.5, move |t| (140.0 * lift * (1.0 + 18.0 * t * t), 0.3 * (1.0 - t * 1.4).max(0.2), 0.7));
-    let mut fruit = Vec::new();
-    for f in [784.0, 988.0, 1175.0, 1568.0, 2093.0] {
-        fruit.extend(render(0.06, move |_| (f, 0.25, 0.3)));
-    }
-    let mut ex = Vec::new();
-    for _ in 0..3 {
-        ex.extend(bell(&[1046.5, 1568.0, 2093.0], 0.16, 0.5));
-    }
-    let mut clr = Vec::new();
-    for m in [72., 76., 79., 84.] {
-        clr.extend(bell(&[note(m), note(m + 12.0)], 0.12, 0.45));
-    }
-    // all four caught: a climbing bell fanfare ending on a long chord
-    let mut award = Vec::new();
-    for m in [72., 76., 79., 84., 79., 84.] {
-        award.extend(bell(&[note(m), note(m + 12.0)], 0.11, 0.5));
-    }
-    award.extend(bell(&[note(84.), note(88.), note(91.), note(96.)], 0.9, 0.6));
-    Raw {
-        chomp: vec![c1, c2],
-        siren,
-        fright: render_loop(0.18, |t| 160.0 + 3200.0 * t, 0.16, 0.9),
-        eyes: render_loop(0.11, |t| 1500.0 - 6000.0 * t, 0.12, 0.3),
-        eat_ghost: gulp(1.0),
-        chaser_hits: vec![gulp(1.0), gulp(1.19), gulp(1.335)],
-        power_up: render(0.32, |t| (220.0 + 1800.0 * t + 60.0 * (t * 70.0).sin(), 0.28 * (1.0 - t * 2.2).max(0.15), 0.6)),
-        award,
-        fruit,
-        death: death(),
-        extra: ex,
-        intro: intro(),
-        select: render(0.12, |t| (880.0 + 3000.0 * t, 0.25, 0.4)),
-        clear: clr,
-        story: story_tune(),
-    }
-}
-
-/// The rock theme: the same band throughout (see anthem.rs).
+/// The game's sounds: the same rock band throughout (see anthem.rs).
 pub fn rock_raw() -> Raw {
     use crate::anthem as a;
     Raw {
@@ -343,6 +114,8 @@ pub fn rock_raw() -> Raw {
         select: a::rock_select(),
         clear: a::rock_clear(),
         story: a::rock_story(),
+        shield_up: a::rock_shield_up(),
+        shield_block: a::rock_shield_block(),
     }
 }
 
@@ -368,6 +141,9 @@ struct Set {
     select: Option<Sound>,
     clear: Option<Sound>,
     story: Option<Sound>,
+    /// shield switched on / shield blocks a chaser
+    shield_up: Option<Sound>,
+    shield_block: Option<Sound>,
     /// lengths (seconds) of the one-shot cues, for the sound test
     lens: Vec<(&'static str, f32)>,
 }
@@ -377,13 +153,13 @@ impl Set {
         self.chomp.len()
             + self.siren.len()
             + self.chaser_hits.len()
-            + [&self.fright, &self.eyes, &self.eat_ghost, &self.fruit, &self.death, &self.extra, &self.intro, &self.select, &self.clear, &self.story, &self.power_up, &self.award]
+            + [&self.fright, &self.eyes, &self.eat_ghost, &self.fruit, &self.death, &self.extra, &self.intro, &self.select, &self.clear, &self.story, &self.power_up, &self.award, &self.shield_up, &self.shield_block]
                 .iter()
                 .filter(|s| s.is_some())
                 .count()
     }
     fn one_shots(&self) -> Vec<&Sound> {
-        let mut v: Vec<&Sound> = [&self.intro, &self.death, &self.extra, &self.eat_ghost, &self.fruit, &self.clear, &self.power_up, &self.award, &self.select]
+        let mut v: Vec<&Sound> = [&self.intro, &self.death, &self.extra, &self.eat_ghost, &self.fruit, &self.clear, &self.power_up, &self.award, &self.select, &self.shield_up, &self.shield_block]
             .into_iter()
             .flatten()
             .collect();
@@ -410,6 +186,8 @@ async fn load_set(r: Raw) -> Set {
         ("clear", secs(&r.clear)),
         ("intro", secs(&r.intro)),
         ("death", secs(&r.death)),
+        ("shield", secs(&r.shield_up)),
+        ("block", secs(&r.shield_block)),
     ];
     let mut s = Set { lens, ..Set::default() };
     for c in r.chomp {
@@ -439,6 +217,8 @@ async fn load_set(r: Raw) -> Set {
     s.select = load(r.select).await;
     s.clear = load(r.clear).await;
     s.story = load(r.story).await;
+    s.shield_up = load(r.shield_up).await;
+    s.shield_block = load(r.shield_block).await;
     s
 }
 
@@ -459,12 +239,10 @@ impl Audio {
         Audio { sets: Vec::new(), theme: 0, current: Loop::None, current_set: 0, chomp_flip: 0, muted: true, enabled: false }
     }
 
-    pub async fn new(theme: usize) -> Audio {
+    pub async fn new() -> Audio {
         let mut a = Audio::silent();
         a.enabled = true;
         a.muted = false;
-        a.theme = theme.min(THEMES.len() - 1);
-        a.sets.push(load_set(arcade_raw()).await);
         a.sets.push(load_set(rock_raw()).await);
         a
     }
@@ -473,16 +251,7 @@ impl Audio {
         self.sets.get(self.theme)
     }
 
-    /// Switch theme; whatever is playing stops so nothing from the old theme lingers.
-    pub fn set_theme(&mut self, t: usize) {
-        let t = t.min(THEMES.len() - 1);
-        if t != self.theme {
-            self.stop_all();
-            self.theme = t;
-        }
-    }
-
-    /// Length in seconds of a one-shot cue in the current theme.
+    /// Length of a one-shot cue in seconds (for the sound test).
     pub fn cue_secs(&self, key: &str) -> f32 {
         self.set().and_then(|s| s.lens.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)).unwrap_or(0.5)
     }
@@ -566,6 +335,16 @@ impl Audio {
     pub fn clear(&self) {
         if let Some(s) = self.set() {
             self.one(&s.clear, 0.6);
+        }
+    }
+    pub fn shield_up(&self) {
+        if let Some(s) = self.set() {
+            self.one(&s.shield_up, 0.75);
+        }
+    }
+    pub fn shield_block(&self) {
+        if let Some(s) = self.set() {
+            self.one(&s.shield_block, 0.8);
         }
     }
 

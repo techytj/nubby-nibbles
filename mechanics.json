@@ -217,7 +217,15 @@
       "name": "starting lives",
       "group": "lives",
       "value": 3,
-      "estimated": true
+      "estimated": true,
+      "unit": "lives (default; 5 or 7 can be chosen in Settings)"
+    },
+    {
+      "name": "starting lives choices",
+      "group": "lives",
+      "value": "3, 5, 7",
+      "estimated": true,
+      "unit": "lives"
     },
     {
       "name": "bonus belt appears after dots",
@@ -536,9 +544,9 @@
     {
       "name": "sound themes",
       "group": "sound",
-      "value": 2,
+      "value": 1,
       "estimated": true,
-      "unit": "themes (arcade, rock)"
+      "unit": "theme (rock only)"
     },
     {
       "name": "rock background groove tempo range",
@@ -581,6 +589,34 @@
       "value": 3.7,
       "estimated": true,
       "unit": "s"
+    },
+    {
+      "name": "shield duration",
+      "group": "shield",
+      "value": 5.0,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "shield fade after first block",
+      "group": "shield",
+      "value": 1.0,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "most shields carried",
+      "group": "shield",
+      "value": 3,
+      "estimated": true,
+      "unit": "count"
+    },
+    {
+      "name": "shields earned per all-four catch",
+      "group": "shield",
+      "value": 1,
+      "estimated": true,
+      "unit": "count"
     }
   ]
 }
