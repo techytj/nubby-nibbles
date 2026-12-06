@@ -207,11 +207,11 @@
       "unit": "pts"
     },
     {
-      "name": "extra life at",
+      "name": "extra life every",
       "group": "scoring",
       "value": 10000,
       "estimated": true,
-      "unit": "pts"
+      "unit": "pts (10,000, 20,000, 30,000 ... no limit)"
     },
     {
       "name": "starting lives",
@@ -617,6 +617,139 @@
       "value": 1,
       "estimated": true,
       "unit": "count"
+    },
+    {
+      "name": "achievements",
+      "group": "achievements",
+      "value": 16,
+      "estimated": true,
+      "unit": "count (saved on this device)"
+    },
+    {
+      "name": "achievement BULLY HUNTER goal",
+      "group": "achievements",
+      "value": 100,
+      "estimated": true,
+      "unit": "chasers caught in total"
+    },
+    {
+      "name": "achievement CHOMP CHAMP goal",
+      "group": "achievements",
+      "value": 10000,
+      "estimated": true,
+      "unit": "dots eaten in total"
+    },
+    {
+      "name": "achievement ON A ROLL goal",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "mazes cleared in one game"
+    },
+    {
+      "name": "achievement DOJO MASTER goal",
+      "group": "achievements",
+      "value": 10,
+      "estimated": true,
+      "unit": "level reached"
+    },
+    {
+      "name": "achievement HIGH ROLLER goal",
+      "group": "achievements",
+      "value": 50000,
+      "estimated": true,
+      "unit": "pts in one game"
+    },
+    {
+      "name": "achievement LEGEND goal",
+      "group": "achievements",
+      "value": 100000,
+      "estimated": true,
+      "unit": "pts in one game"
+    },
+    {
+      "name": "achievement pop-up time",
+      "group": "achievements",
+      "value": 3.2,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "leaderboards",
+      "group": "leaderboards",
+      "value": 6,
+      "estimated": true,
+      "unit": "top-10 boards (2 modes x 3, 5 or 7 starting lives)"
+    },
+    {
+      "name": "classic levels before the boss",
+      "group": "final boss",
+      "value": 20,
+      "estimated": true,
+      "unit": "levels"
+    },
+    {
+      "name": "boss hits to win",
+      "group": "final boss",
+      "value": 3,
+      "estimated": true,
+      "unit": "hits (catches or star-trap knockouts)"
+    },
+    {
+      "name": "boss fright time",
+      "group": "final boss",
+      "value": 5.0,
+      "estimated": true,
+      "unit": "s"
+    },
+    {
+      "name": "boss pill respawn",
+      "group": "final boss",
+      "value": 6.0,
+      "estimated": true,
+      "unit": "s after the last pill"
+    },
+    {
+      "name": "boss hit points",
+      "group": "final boss",
+      "value": 3000,
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "boss beaten bonus",
+      "group": "final boss",
+      "value": 20000,
+      "estimated": true,
+      "unit": "pts"
+    },
+    {
+      "name": "boss stage speed table level",
+      "group": "final boss",
+      "value": 16,
+      "estimated": true,
+      "unit": "level"
+    },
+    {
+      "name": "boss draw size",
+      "group": "final boss",
+      "value": 1.22,
+      "estimated": true,
+      "unit": "x normal chaser"
+    },
+    {
+      "name": "finale length",
+      "group": "final boss",
+      "value": 17.0,
+      "estimated": true,
+      "unit": "s before the end card"
+    },
+    {
+      "name": "finale skip grace",
+      "group": "final boss",
+      "value": 1.5,
+      "estimated": true,
+      "unit": "s"
     }
   ]
 }

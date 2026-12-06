@@ -1,7 +1,24 @@
-//! Top-10 leaderboards, one per game mode, kept in a small text file next to
-//! the old best-score file. Each line: `<mode 0|1> <NAME> <score> <level>`.
+//! Top-10 leaderboards, one per game mode and starting-lives choice (3, 5 or 7),
+//! kept in a small text file next to the old best-score file.
+//! Each line: `<mode 0|1> <NAME> <score> <level> <lives 3|5|7>`; older lines
+//! without the lives count belong to the 3-lives boards.
+
+use crate::tables::LIVES_CHOICES;
 
 pub const SIZE: usize = 10;
+/// Boards per mode, one for each starting-lives choice.
+pub const PER_MODE: usize = LIVES_CHOICES.len();
+pub const COUNT: usize = 2 * PER_MODE;
+
+/// Board index for a mode (0 Classic, 1 Random) and a lives choice (index into LIVES_CHOICES).
+pub fn board(mode: usize, lives_opt: usize) -> usize {
+    mode * PER_MODE + lives_opt.min(PER_MODE - 1)
+}
+
+/// (mode, lives choice) of a board index.
+pub fn split(b: usize) -> (usize, usize) {
+    (b / PER_MODE, b % PER_MODE)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -11,7 +28,7 @@ pub struct Entry {
 }
 
 pub struct Boards {
-    pub lists: [Vec<Entry>; 2],
+    pub lists: [Vec<Entry>; COUNT],
     /// None while testing: nothing is read from or written to disk.
     path: Option<std::path::PathBuf>,
 }
@@ -26,23 +43,28 @@ fn file_path() -> Option<std::path::PathBuf> {
 impl Boards {
     /// In-memory boards that never touch disk (self-test and screenshots).
     pub fn empty() -> Self {
-        Boards { lists: [Vec::new(), Vec::new()], path: None }
+        Boards { lists: std::array::from_fn(|_| Vec::new()), path: None }
     }
 
     pub fn load() -> Self {
-        let mut b = Boards { lists: [Vec::new(), Vec::new()], path: file_path() };
+        let mut b = Boards { lists: std::array::from_fn(|_| Vec::new()), path: file_path() };
         if let Some(p) = &b.path {
             if let Ok(text) = std::fs::read_to_string(p) {
                 for line in text.lines() {
                     let parts: Vec<&str> = line.split_whitespace().collect();
-                    if parts.len() != 4 {
+                    if parts.len() != 4 && parts.len() != 5 {
                         continue;
                     }
+                    // no lives count: a score from before the per-lives boards, kept on the 3-lives board
+                    let lives: u32 = parts.get(4).and_then(|v| v.parse().ok()).unwrap_or(3);
+                    let Some(opt) = LIVES_CHOICES.iter().position(|&n| n == lives) else {
+                        continue;
+                    };
                     let (Ok(m), Ok(score), Ok(level)) = (parts[0].parse::<usize>(), parts[2].parse::<u32>(), parts[3].parse::<u32>()) else {
                         continue;
                     };
                     if m < 2 {
-                        b.lists[m].push(Entry { name: clean_name(parts[1]), score, level });
+                        b.lists[board(m, opt)].push(Entry { name: clean_name(parts[1]), score, level });
                     }
                 }
             }
@@ -60,38 +82,39 @@ impl Boards {
             let _ = std::fs::create_dir_all(d);
         }
         let mut out = String::new();
-        for (m, l) in self.lists.iter().enumerate() {
+        for (i, l) in self.lists.iter().enumerate() {
+            let (m, opt) = split(i);
             for e in l {
-                out.push_str(&format!("{} {} {} {}\n", m, e.name, e.score, e.level));
+                out.push_str(&format!("{} {} {} {} {}\n", m, e.name, e.score, e.level, LIVES_CHOICES[opt]));
             }
         }
         let _ = std::fs::write(p, out);
     }
 
     /// Would this score earn a place on the board?
-    pub fn qualifies(&self, mode: usize, score: u32) -> bool {
-        let l = &self.lists[mode];
+    pub fn qualifies(&self, b: usize, score: u32) -> bool {
+        let l = &self.lists[b];
         score > 0 && (l.len() < SIZE || l.last().map_or(true, |e| score > e.score))
     }
 
     /// The place (0-based) a score would take, ties going below older entries.
-    pub fn rank_of(&self, mode: usize, score: u32) -> usize {
-        self.lists[mode].iter().take_while(|e| e.score >= score).count()
+    pub fn rank_of(&self, b: usize, score: u32) -> usize {
+        self.lists[b].iter().take_while(|e| e.score >= score).count()
     }
 
     /// Insert and return the 0-based rank, or None if it didn't make the board.
-    pub fn insert(&mut self, mode: usize, e: Entry) -> Option<usize> {
-        if !self.qualifies(mode, e.score) {
+    pub fn insert(&mut self, b: usize, e: Entry) -> Option<usize> {
+        if !self.qualifies(b, e.score) {
             return None;
         }
-        let rank = self.rank_of(mode, e.score);
-        self.lists[mode].insert(rank, e);
-        self.lists[mode].truncate(SIZE);
+        let rank = self.rank_of(b, e.score);
+        self.lists[b].insert(rank, e);
+        self.lists[b].truncate(SIZE);
         Some(rank)
     }
 
-    pub fn best(&self, mode: usize) -> u32 {
-        self.lists[mode].first().map_or(0, |e| e.score)
+    pub fn best(&self, b: usize) -> u32 {
+        self.lists[b].first().map_or(0, |e| e.score)
     }
 }
 

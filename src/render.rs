@@ -635,17 +635,36 @@ pub fn draw_hero(c: Vec2, r: f32, face: Dir, mouth: f32, scale: f32, spin: f32) 
     let inner = 0.62 - 0.45 * open; // a short smile when shut, full lips when open
     draw_line(c.x + lip_up.x * r * inner, c.y + lip_up.y * r * inner, c.x + lip_up.x * r * 0.97, c.y + lip_up.y * r * 0.97, lw, lipc);
     draw_line(c.x + lip_dn.x * r * inner, c.y + lip_dn.y * r * inner, c.x + lip_dn.x * r * 0.97, c.y + lip_dn.y * r * 0.97, lw, lipc);
-    // rosy cheek under the eyes, well behind the mouth corner
-    let ch = c - f * (r * 0.30) + u * (r * 0.12);
-    ellipse(ch, f * (r * 0.15), u * (r * 0.09), Color::new(1.0, 0.5, 0.45, 0.0), Color::new(1.0, 0.5, 0.45, 0.85));
-    // big glossy eyes (the far one a little smaller)
-    for (k, sz) in [(-0.30f32, 0.18f32), (0.12, 0.23)] {
-        let e = c + u * (r * 0.33) + f * (r * k);
-        ellipse(e, f * (r * sz * 0.86), u * (r * sz * 1.12), WHITE, WHITE);
-        let p = e + f * (r * sz * 0.18) - u * (r * sz * 0.08);
-        ellipse(p, f * (r * sz * 0.66), u * (r * sz * 0.9), Color::new(0.10, 0.08, 0.20, 1.0), Color::new(0.26, 0.20, 0.42, 1.0));
-        draw_circle(p.x - r * sz * 0.25, p.y - r * sz * 0.35, r * sz * 0.32, WHITE);
-        draw_circle(p.x + r * sz * 0.28, p.y + r * sz * 0.3, r * sz * 0.14, Color::new(1.0, 1.0, 1.0, 0.85));
+    // rosy cheek under the near eye, well behind the mouth corner
+    let ch = c - f * (r * 0.30) + u * (r * 0.02);
+    ellipse(ch, f * (r * 0.14), u * (r * 0.08), Color::new(1.0, 0.5, 0.45, 0.0), Color::new(1.0, 0.5, 0.45, 0.8));
+    // two neat glossy eyes tucked between the headband and the mouth, their
+    // line following the tilt of the band (the far one a little smaller); sized
+    // so the fully open mouth and the band never touch them
+    let ink = Color::new(0.08, 0.10, 0.16, 1.0);
+    for (k, sz, up) in [(-0.50f32, 0.14f32, 0.23f32), (-0.16, 0.175, 0.31)] {
+        let e = c + u * (r * up) + f * (r * k);
+        let (ax, ay) = (sz * 0.86, sz * 1.12);
+        // a fine dark rim keeps the eye crisp at small sizes
+        let rim = (r * 0.035).max(0.8);
+        ellipse(e, f * (r * ax + rim), u * (r * ay + rim), ink, ink);
+        ellipse(e, f * (r * ax), u * (r * ay), Color::new(0.88, 0.93, 0.98, 1.0), WHITE);
+        // iris looks the way Nubby is going
+        let p = e + f * (r * sz * 0.2) - u * (r * sz * 0.06);
+        ellipse(p, f * (r * sz * 0.62), u * (r * sz * 0.86), Color::new(0.10, 0.08, 0.20, 1.0), Color::new(0.30, 0.24, 0.50, 1.0));
+        draw_circle(p.x, p.y, r * sz * 0.3, Color::new(0.05, 0.04, 0.10, 1.0));
+        // catch-lights
+        let hl = p + u * (r * sz * 0.34) - f * (r * sz * 0.2);
+        draw_circle(hl.x, hl.y, r * sz * 0.26, WHITE);
+        let hl2 = p - u * (r * sz * 0.36) + f * (r * sz * 0.26);
+        draw_circle(hl2.x, hl2.y, r * sz * 0.11, Color::new(1.0, 1.0, 1.0, 0.85));
+        // a soft upper lid line for a friendlier, more finished look
+        let lid0 = e + u * (r * ay * 0.92) - f * (r * ax * 0.7);
+        let lid1 = e + u * (r * ay * 1.04) + f * (r * ax * 0.1);
+        let lid2 = e + u * (r * ay * 0.86) + f * (r * ax * 0.8);
+        let lw = (r * 0.04).max(1.0);
+        draw_line(lid0.x, lid0.y, lid1.x, lid1.y, lw, ink);
+        draw_line(lid1.x, lid1.y, lid2.x, lid2.y, lw, ink);
     }
 }
 
@@ -820,9 +839,12 @@ pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: 
     }
     // mask slit with the eyes
     let sy = bc.y - r * 0.16;
-    let sw = r * 0.6;
-    let sh = r * 0.17;
-    let look_off = mv * r * 0.06;
+    let sw = r * 0.62;
+    let sh = r * 0.28;
+    // the whole eye leans a little and the pupil a lot, so the way a
+    // chaser is heading reads at a glance (up and down as well as sideways)
+    let look_off = vec2(mv.x * r * 0.05, mv.y * r * 0.04);
+    let pupil_off = vec2(mv.x * r * 0.12, mv.y * r * 0.09);
     let slit = if show_body { ink } else { Color::new(0.06, 0.04, 0.12, 0.9) };
     draw_rectangle(bc.x - sw, sy - sh, sw * 2.0, sh * 2.0, slit);
     draw_circle(bc.x - sw, sy, sh, slit);
@@ -830,24 +852,26 @@ pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: 
     for s in [-1.0f32, 1.0] {
         let e = vec2(bc.x + s * r * 0.3, sy) + look_off;
         if fright {
-            draw_circle(e.x, e.y, r * 0.13, WHITE);
-            draw_circle(e.x, e.y, r * 0.05, if flash { Color::new(0.9, 0.1, 0.25, 1.0) } else { Color::new(0.05, 0.05, 0.2, 1.0) });
+            draw_circle(e.x, e.y, r * 0.17, WHITE);
+            let pp = e + pupil_off * 0.6;
+            draw_circle(pp.x, pp.y, r * 0.07, if flash { Color::new(0.9, 0.1, 0.25, 1.0) } else { Color::new(0.05, 0.05, 0.2, 1.0) });
         } else {
-            let hot = if show_body { lerp_c(body, WHITE, 0.75) } else { WHITE };
-            glow(e.x, e.y, r * 0.3, with_a(if show_body { body } else { WHITE }, 0.5));
-            // narrowed, glaring eyes: flat on top where the brow presses down
-            ellipse(e, vec2(r * 0.17, s * r * 0.035), vec2(0.0, r * 0.085), hot, hot);
-            draw_circle(e.x + mv.x * r * 0.04, e.y + mv.y * r * 0.02, r * 0.055, ink);
+            let hot = if show_body { lerp_c(body, WHITE, 0.88) } else { WHITE };
+            glow(e.x, e.y, r * 0.34, with_a(if show_body { body } else { WHITE }, 0.3));
+            // big bright eye whites with a dark pupil pushed hard towards the way it's going
+            ellipse(e, vec2(r * 0.235, 0.0), vec2(0.0, r * 0.19), hot, hot);
+            let pp = e + pupil_off;
+            draw_circle(pp.x, pp.y, r * 0.11, ink);
         }
     }
     if show_body {
         // brows: scowling down to the middle, or raised in a panic
-        let bw = (r * 0.12).max(1.5);
+        let bw = (r * 0.1).max(1.5);
         for s in [-1.0f32, 1.0] {
             let (outer, inner) = if fright {
-                (vec2(bc.x + s * r * 0.55, sy - r * 0.2), vec2(bc.x + s * r * 0.12, sy - r * 0.36))
+                (vec2(bc.x + s * r * 0.55, sy - r * 0.31), vec2(bc.x + s * r * 0.12, sy - r * 0.46))
             } else {
-                (vec2(bc.x + s * r * 0.56, sy - r * 0.32), vec2(bc.x + s * r * 0.1, sy - r * 0.08))
+                (vec2(bc.x + s * r * 0.6, sy - r * 0.42), vec2(bc.x + s * r * 0.1, sy - r * 0.22))
             };
             draw_line(outer.x, outer.y, inner.x, inner.y, bw, dark);
         }
@@ -1010,6 +1034,34 @@ pub fn draw_particles(v: &View, g: &Game) {
     }
 }
 
+/// The final boss's pulsing fire aura (blue while frightened).
+fn draw_boss_aura(c: Vec2, r: f32, t: f32, scared: bool) {
+    let pulse = 0.5 + 0.5 * (t * 5.0).sin();
+    let col = if scared { Color::new(0.3, 0.5, 1.0, 0.22) } else { Color::new(1.0, 0.35, 0.08, 0.30 + 0.12 * pulse) };
+    glow(c.x, c.y, r * (2.3 + 0.25 * pulse), col);
+    if !scared {
+        for k in 0..8 {
+            let a = t * 1.7 + k as f32 * std::f32::consts::TAU / 8.0;
+            let d = r * (1.15 + 0.12 * (t * 7.0 + k as f32).sin());
+            let e = c + vec2(a.cos(), a.sin()) * d;
+            draw_circle(e.x, e.y, r * 0.09, Color::new(1.0, 0.75, 0.25, 0.75));
+        }
+    }
+}
+
+/// Flickering flames over the boss's hood.
+fn draw_flame_crown(c: Vec2, r: f32, t: f32) {
+    for k in 0..5 {
+        let u = k as f32 / 4.0 - 0.5;
+        let x = c.x + u * r * 1.05;
+        let base = c.y - r * (0.78 - u.abs() * 0.35);
+        let h = r * (0.55 - u.abs() * 0.35 + 0.12 * (t * 11.0 + k as f32 * 1.7).sin());
+        let w = r * 0.2;
+        draw_triangle(vec2(x - w, base), vec2(x + w, base), vec2(x + (t * 9.0 + k as f32).sin() * r * 0.06, base - h), Color::new(1.0, 0.38, 0.08, 1.0));
+        draw_triangle(vec2(x - w * 0.5, base), vec2(x + w * 0.5, base), vec2(x, base - h * 0.6), Color::new(1.0, 0.88, 0.35, 1.0));
+    }
+}
+
 pub fn draw_actors(v: &View, g: &Game) {
     let ts = v.ts;
     let hide_ghosts = (g.phase == Phase::Dying && g.phase_t >= DEATH_FREEZE)
@@ -1038,6 +1090,17 @@ pub fn draw_actors(v: &View, g: &Game) {
             };
             let p = v.p(gh.pos.x, gh.pos.y);
             let t = if g.phase == Phase::Playing || g.demo { g.time } else { 0.0 };
+            if i == 0 && g.boss_hp > 0 && look != GhostLook::Eyes {
+                // the final boss: bigger, wreathed in fire, with a flame crown
+                let r = ts * 0.78 * 1.22;
+                let scared = look != GhostLook::Normal;
+                draw_boss_aura(p, r, g.time, scared);
+                draw_ghost(p, r, ghost_rgb(i), look, gh.dir, t + i as f32);
+                if !scared {
+                    draw_flame_crown(p, r, g.time);
+                }
+                continue;
+            }
             draw_ghost(p, ts * 0.78, ghost_rgb(i), look, gh.dir, t + i as f32);
         }
     }
@@ -1108,10 +1171,34 @@ pub fn draw_hud(v: &View, g: &Game, hi: u32, blink: bool) {
         Mode::Random => "RANDOM",
     };
     let r = v.row(27.0, 0.4);
-    font::glow_text(mode, r.x - font::text_w(mode, px), r.y, px, Color::new(0.6, 0.85, 1.0, 1.0), 0.8);
-    let lv = format!("LEVEL {}", g.level);
     let r2 = v.row(27.0, 1.5);
-    font::glow_text(&lv, r2.x - font::text_w(&lv, px), r2.y, px, label, 0.6);
+    if g.boss_stage() {
+        // final boss: its name and the hits it can still take
+        let fire = Color::new(1.0, 0.45, 0.15, 1.0);
+        let head = "FINAL BOSS";
+        let hp = px * 0.85;
+        font::glow_text(head, r.x - font::text_w(head, hp), r.y + px * 0.5, hp, fire, 1.0);
+        let pip = px * 2.6;
+        let mut x = r2.x - pip;
+        let cy = r2.y + px * 3.5;
+        for k in (0..BOSS_HITS).rev() {
+            let on = k < g.boss_hp;
+            if on {
+                glow(x, cy, pip * 1.6, Color::new(1.0, 0.4, 0.1, 0.35));
+                draw_poly(x, cy, 4, pip, 45.0, fire);
+                draw_poly(x, cy, 4, pip * 0.45, 45.0, Color::new(1.0, 0.9, 0.5, 1.0));
+            } else {
+                draw_poly_lines(x, cy, 4, pip, 45.0, px * 0.5, Color::new(0.5, 0.3, 0.3, 0.8));
+            }
+            x -= pip * 2.5;
+        }
+        let name = "BLAZE";
+        font::glow_text(name, x + pip - px * 1.5 - font::text_w(name, px), r2.y, px, label, 0.6);
+    } else {
+        font::glow_text(mode, r.x - font::text_w(mode, px), r.y, px, Color::new(0.6, 0.85, 1.0, 1.0), 0.8);
+        let lv = format!("LEVEL {}", g.level);
+        font::glow_text(&lv, r2.x - font::text_w(&lv, px), r2.y, px, label, 0.6);
+    }
 
     // lives (reserve) bottom-left, recent bonus items bottom-right
     let reserve = g.lives.saturating_sub(if matches!(g.phase, Phase::GameOver) { 0 } else { 1 });
@@ -1170,6 +1257,21 @@ pub fn draw_center_message(v: &View, g: &Game) {
             if g.first_ready {
                 let p = v.p(14.0, 11.0 - 0.0);
                 font::centered("PLAYER ONE", p.x, p.y + ts * 0.15, px, Color::new(0.4, 0.95, 1.0, 1.0), 1.0);
+            }
+            if g.boss_stage() && g.boss_hp > 0 {
+                // a banner card over the top of the maze
+                let fire = Color::new(1.0, 0.45, 0.15, 1.0);
+                let tl = v.p(5.0, 5.2);
+                let (w, h) = (ts * 18.0, ts * 4.4);
+                glow(tl.x + w / 2.0, tl.y + h / 2.0, ts * 8.0, Color::new(1.0, 0.35, 0.1, 0.18));
+                draw_rectangle(tl.x, tl.y, w, h, Color::new(0.06, 0.02, 0.03, 0.9));
+                draw_rectangle_lines(tl.x, tl.y, w, h, ts * 0.1, fire);
+                let p = v.p(14.0, 5.9);
+                font::centered("FINAL BOSS", p.x, p.y + ts * 0.15, px * 1.3, fire, 1.4);
+                let p = v.p(14.0, 7.9);
+                let left = if g.boss_hp == BOSS_HITS { "CATCH BLAZE 3 TIMES".to_string() } else { format!("{} MORE HITS ON BLAZE", g.boss_hp) };
+                let left = if g.boss_hp == 1 { "ONE MORE HIT ON BLAZE".to_string() } else { left };
+                font::centered(&left, p.x, p.y + ts * 0.15, px * 0.8, Color::new(1.0, 0.9, 0.8, 1.0), 0.5);
             }
             let p = v.p(14.0, y);
             font::centered("READY!", p.x, p.y + ts * 0.15, px, Color::new(1.0, 0.86, 0.2, 1.0), 1.2);

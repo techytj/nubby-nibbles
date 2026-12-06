@@ -22,7 +22,8 @@ genre. The same values are in `mechanics.json` and in `src/tables.rs`.
 ## Scoring and lives
 Dot 10, power pellet 50, chasers 200/400/800/1600 per pellet, karate belt 100/200/500/700/1000/2000/5000
 (white, yellow, orange, green, blue, brown, black belt by level, in rank order; random from level 8). 3 lives by default
-(3, 5 or 7 can be picked in Settings), one extra life at 10,000. A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel, wanders and
+(3, 5 or 7 can be picked in Settings), and a free life every 10,000 points (10,000, 20,000,
+30,000 and so on, no limit). A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel, wanders and
 leaves (about 10 s). (all estimated)
 
 ## Timers
@@ -61,14 +62,40 @@ rise with level). (all estimated)
   five animated acts after levels 2, 5, 9, 13 and 17 (the classic intermission rhythm): The New Kid,
   The Old Master (Master Moss), Training, The Tournament, The Final Round. Blaze, Violet, Frost and
   Sunny are the Ember Gang. Each act is 12-14 s and can be skipped with Enter, Space or a tap.
-- Title menu: Classic, Random, High Scores, Quit Game. Pause menu: Resume, New Game, Quit to Title.
+  Act 5 now ends with Blaze refusing to bow, setting up the final battle.
+- **Final boss (Classic only)**: Classic has 20 levels. Clearing level 20 opens the FINAL BOSS
+  stage (shown as FINAL BOSS in the HUD, not a level number), with a banner during READY.
+  - Blaze, the gang leader, is bigger, wreathed in fire and wears a flame crown. The HUD shows his
+    name and 3 hit markers. Violet, Frost and Sunny play as normal.
+  - Power pills frighten for 5 s here (the level tables give 0 s this late). Speeds are the level 16
+    values (hero 100%, chasers 95%).
+  - Catching frightened Blaze, or knocking him out with a star trap, is one hit (3,000 points; the
+    usual chaser points still count for a catch). Three hits beat him (20,000 more points) and win
+    the game. His hits stay down when Nubby loses a life.
+  - The four power pills come back 6 s after the last one is eaten. Eating every dot does not end
+    the stage; the dots come back.
+- **Ending**: after the boss, the finale "The Way of Nubby" plays in the Ember Dojo (about 17 s):
+  Blaze's fire burns out and he kneels, the Ember Gang drop in and bow, Master Moss ties on Nubby's
+  black belt, and the former bullies cheer with Nubby as friends. Then a YOU BEAT THE GAME! card
+  shows THE END, the final score, the mode and lives. Enter, Esc or a tap (after the first 1.5 s)
+  skips to the card; on the card it continues to initials for the leaderboard (listed as WIN) or
+  the title. The run ends there. The story ballad plays, then the anthem on the card.
+  (design from the person's request; all values estimated)
+- Random mode has no final boss and no end; it carries on level after level.
+- Title menu: Classic, Random, How to Play, Achievements, High Scores, Settings, Quit. Pause menu: Resume, New Game, Quit to Title.
 
 ## Leaderboards
-A top-10 board for each mode (Classic and Random), saved on this device. A game that ends with a
-score good enough for the board asks for three initials (type them, use the arrow keys, or tap the
+Six top-10 boards saved on this device: one for each mode (Classic and Random) and each
+starting-lives choice (3, 5 or 7), so a game started with more lives never competes with a
+3-lives game. HIGH SCORES has a 3 LIVES / 5 LIVES / 7 LIVES tab row (left and right or a tap
+switches; it opens on the current Settings choice, or on the board just entered). The best
+score in play and on the title ("BEST WITH 3 LIVES ...") is for the chosen lives. Scores saved
+before this change count as 3-lives scores. A game that ends with a
+score good enough for its board asks for three initials (type them, use the arrow keys, or tap the
 arrows on a touch screen; Enter or SAVE to keep them), then shows the board with the new place
 flashing. The boards are also on the title screen under HIGH SCORES. Each entry keeps the initials,
-score and the level reached.
+score and the level reached; on the Classic boards a game that reached the boss shows BOSS, and a
+won game shows WIN.
 
 ## Star traps (power-up)
 Eat both bonus belts in one level (2) to earn a star trap; carry at most 4. Press Space (or tap the
@@ -96,7 +123,9 @@ L1 / R1), or tap the shield button (bottom row, left of the sound button) to swi
 ## The chasers
 The four chasers are shadow-ninja bullies from a rival dojo who torment Nubby: a hooded robe with a
 ragged hem, a black mask with glaring eyes and scowling brows, a black belt, hood-knot ribbons that
-stream behind them, and two fists that jab as they move. Every character's glow follows its own
+stream behind them, and two fists that jab as they move. Their eyes are big and bright inside the mask with
+large dark pupils pushed towards the way each one is heading (left, right, up or down), so you can
+read where a bully is going at a glance; the eyes heading home look the same way. Every character's glow follows its own
 outline (Nubby's includes the mouth) instead of a plain circle.
 
 ## Frightened chasers
@@ -127,14 +156,30 @@ guitar, drums, bass, horns, lead guitar). There is no theme choice.
 - When the game opens a short intro plays (about 4.6 s, estimated): the logo lights up letter by
   letter and Nubby dashes across eating a row of dots with the four bullies behind him. Any key,
   tap, click or controller button skips it.
-- The title screen keeps only the logo, CLASSIC MODE, RANDOM MAZE MODE, HOW TO PLAY, HIGH SCORES,
-  SETTINGS, QUIT and the best scores, over a dimmed demo maze.
+- The title screen keeps only the logo, CLASSIC MODE, RANDOM MAZE MODE, HOW TO PLAY, ACHIEVEMENTS
+  (with a trophy and how many are unlocked), HIGH SCORES, SETTINGS, QUIT and the best scores, over a dimmed demo maze.
 - HOW TO PLAY has three pages: CONTROLS (keyboard, touch and mouse, Xbox or PlayStation
   controller; marked CONNECTED when one is plugged in), CHARACTERS (Nubby, the four bullies with
   what each one does, and how scared ones look) and POWER-UPS (dots, power pill, karate belt, star
   trap, shield, extra life). Left and right or tapping a tab turns the page; Enter steps forward;
   Esc, B or BACK returns to the title.
 (design from the person's request)
+
+## Achievements
+16 achievements, saved on this device. Unlocking one during play shows a gold "ACHIEVEMENT UNLOCKED"
+banner with its name over the score band (so it never hides the maze) for about 3.2 s and plays
+the bonus jingle. The ACHIEVEMENTS page
+(from the title) shows every card, gold when unlocked and grey when not, a count and overall bar,
+and a progress bar on the ones that add up over many games. BACK, Esc or B returns to the title.
+- FIRST CLEAR: clear your first maze. ON A ROLL: clear 3 mazes in one game.
+- DOJO MASTER: reach level 10. FLAWLESS: clear a maze without losing a life.
+- EXPLORER: clear a Random mode maze. BULLY BUSTER: catch a scared bully.
+- CLEAN SWEEP: catch all four on one power pill. BULLY HUNTER: catch 100 bullies (across all games).
+- BELT COLLECTOR: eat both belts in one level. TRAPPER: knock out a bully with a star trap.
+- UNTOUCHABLE: block a hit with a shield. ONE MORE TRY: earn an extra life.
+- HIGH ROLLER: score 50,000 in one game. LEGEND: score 100,000 in one game.
+- CHOMP CHAMP: eat 10,000 dots in total. STORY TIME: watch a story scene.
+(design from the person's request; goals estimated)
 
 ## Settings and sound test
 SETTINGS has STARTING LIVES (three cards, 3, 5 or 7; tap one, or use left and right; 3 every time

@@ -1,6 +1,7 @@
 //! "The Way of Nubby" — an original underdog martial-arts story told in
 //! five short animated acts between Classic-mode levels (after levels 2, 5, 9,
-//! 13 and 17, the same rhythm as the classic arcade intermissions).
+//! 13 and 17, the same rhythm as the classic arcade intermissions), and a
+//! finale after the final boss is beaten.
 
 use crate::font;
 use crate::game::{ghost_rgb, Dir};
@@ -556,18 +557,167 @@ fn act5(st: &Stage) {
         trophy(st, x, cy - 1.8 - 2.2 * k);
         confetti(st, 9.0);
     }
-    // the whole gang bows
+    // Blaze storms back in, blazing, and will not bow: the final battle is set
     if t > 11.5 {
-        for i in 0..4 {
-            let gx = 17.0 + i as f32 * 2.6;
-            let bow = ((t - 11.5) * 2.0).min(1.0) * (0.5 + 0.5 * ((t - 11.5) * 3.0).sin().abs());
-            st.gang(i, gx, y - 0.3 + bow * 0.6, Dir::Left);
+        // they drop in from above, ninja style, so nobody walks in from off the stage
+        let k = ease(seg(t, 11.5, 12.1));
+        for i in 1..4 {
+            let d = ease(seg(t, 11.7 + i as f32 * 0.15, 12.2 + i as f32 * 0.15));
+            if d > 0.0 {
+                st.gang(i, 19.5 + i as f32 * 2.4, lerp(4.0, y - 0.3, d), Dir::Left);
+            }
         }
+        let bx = 17.5 + (t * 30.0).sin() * 0.12 * seg(t, 12.1, 12.4);
+        let by = lerp(4.0, y - 0.3, k);
+        let c = st.p(bx, by);
+        glow(c.x, c.y, st.ts() * (3.2 + 0.4 * (t * 6.0).sin()), Color::new(1.0, 0.35, 0.08, 0.5 * k));
+        st.gang(0, bx, by, Dir::Left);
+        st.puff(bx, y, seg(t, 12.1, 12.7));
         master(st, 4.0, y - 0.1, false, 0.1);
     }
     st.caption(0.3, 3.0, &["THE FINAL ROUND.", "FIRST POINT WINS."]);
     st.caption(3.0, 6.2, &["NUBBY TAKES THE", "LOTUS STANCE..."]);
     st.caption(6.2, 9.0, &["THE LOTUS LEAP!"]);
     st.caption(9.0, 11.5, &["NUBBY IS THE", "NEON CUP CHAMPION!"]);
-    st.caption(11.5, 13.6, &["EVEN THE EMBER GANG", "BOWS IN RESPECT."]);
+    st.caption(11.5, 13.6, &["BUT BLAZE WILL NOT BOW.", "ONE LAST BATTLE AWAITS..."]);
 }
+
+// ---------------------------------------------------------------- finale
+
+/// The finale plays its story for this long, then holds on the end card.
+pub const FINALE_CARD: f32 = 17.0;
+
+/// Sound moments in the finale (same kinds as `cues`).
+pub const FINALE_CUES: [(f32, u8); 5] = [(0.3, 0), (3.2, 1), (8.0, 2), (10.0, 1), (FINALE_CARD, 2)];
+
+/// The Ember Dojo: lantern-lit, warm wood, the gang's banner.
+fn dojo(st: &Stage) {
+    sky(st, Color::new(0.10, 0.02, 0.04, 1.0), Color::new(0.30, 0.08, 0.06, 1.0));
+    // back wall panels
+    for i in 0..7u32 {
+        let a = st.p(i as f32 * 4.0 + 0.3, 5.0);
+        draw_rectangle_lines(a.x, a.y, st.ts() * 3.4, st.ts() * 15.0, st.ts() * 0.1, Color::new(0.55, 0.22, 0.12, 0.5));
+    }
+    // hanging lanterns
+    for i in 0..5u32 {
+        let x = 2.5 + i as f32 * 5.75;
+        let sway = (st.t * 1.5 + i as f32).sin() * 0.2;
+        let top = st.p(x, 2.6);
+        let c = st.p(x + sway, 6.2);
+        draw_line(top.x, top.y, c.x, c.y - st.ts() * 0.8, st.ts() * 0.06, Color::new(0.4, 0.3, 0.25, 1.0));
+        glow(c.x, c.y, st.ts() * 2.4, Color::new(1.0, 0.5, 0.2, 0.25));
+        render::ellipse(c, vec2(st.ts() * 0.7, 0.0), vec2(0.0, st.ts() * 0.85), Color::new(0.9, 0.25, 0.12, 1.0), Color::new(1.0, 0.7, 0.35, 1.0));
+    }
+    let b = st.p(7.0, 9.5);
+    draw_rectangle(b.x, b.y, st.ts() * 14.0, st.ts() * 2.6, Color::new(0.18, 0.05, 0.05, 1.0));
+    draw_rectangle_lines(b.x, b.y, st.ts() * 14.0, st.ts() * 2.6, st.ts() * 0.12, Color::new(1.0, 0.45, 0.15, 1.0));
+    let c = st.p(14.0, 10.25);
+    font::centered("EMBER DOJO", c.x, c.y, st.ts() / 7.5 * 1.4, Color::new(1.0, 0.55, 0.2, 1.0), 1.0);
+    // wooden floor boards
+    let m = st.p(0.0, GROUND + 0.9);
+    draw_rectangle(m.x, m.y, st.ts() * 28.0, st.ts() * 0.5, Color::new(0.55, 0.32, 0.15, 1.0));
+}
+
+/// After the final boss: Blaze's fire burns out, the Ember Gang bows, Master
+/// Moss ties on Nubby's black belt and the bullies become friends; then the
+/// "YOU BEAT THE GAME" card with the final score.
+pub fn finale(v: &View, t: f32, score: u32, board: &str) {
+    let st = Stage { v, t };
+    let y = GROUND - 0.25;
+    dojo(&st);
+    // Nubby: brown belt until Master Moss ties on the black one
+    render::HERO_BELT.store(if t >= 8.0 { 6 } else { 5 }, std::sync::atomic::Ordering::Relaxed);
+    // Blaze: dizzy, his fire fading, then down on one knee
+    let fade = 1.0 - seg(t, 0.0, 2.6);
+    let kneel = ease(seg(t, 1.8, 3.0));
+    let cheer = seg(t, 10.0, 10.4);
+    let hop = |i: u32| if t > 10.0 { ((t * 5.0 + i as f32 * 0.9).sin().max(0.0)) * 0.8 * cheer } else { 0.0 };
+    let bow = |start: f32| ease(seg(t, start, start + 0.6)) * (1.0 - cheer) * 0.7;
+    let bx = 16.5;
+    let by = y - 0.3 + kneel * 0.35 * (1.0 - cheer) + bow(3.0) - hop(0);
+    if fade > 0.0 {
+        let c = st.p(bx, by);
+        glow(c.x, c.y, st.ts() * 3.6, Color::new(1.0, 0.35, 0.08, 0.5 * fade));
+    }
+    render::draw_ghost(st.p(bx, by), st.ts() * CHAR_R * (1.0 + 0.2 * fade), ghost_rgb(0), GhostLook::Normal, Dir::Left, t);
+    if t < 3.0 {
+        st.stars(bx, by - 0.2);
+    }
+    // the rest of the gang walk in and bow beside him
+    // the rest of the gang drop in beside him (from above, never from off the stage) and bow
+    for i in 1..4u32 {
+        let arrive = ease(seg(t, 3.2 + i as f32 * 0.3, 3.8 + i as f32 * 0.3));
+        if arrive <= 0.0 {
+            continue;
+        }
+        let gx = 16.5 + i as f32 * 2.6;
+        let gy = lerp(4.0, y - 0.3, arrive) + bow(4.6 + i as f32 * 0.3) - hop(i);
+        st.gang(i as usize, gx, gy, Dir::Left);
+        st.puff(gx, y, seg(t, 3.8 + i as f32 * 0.3, 4.4 + i as f32 * 0.3));
+    }
+    // Master Moss appears in a puff of smoke and ties on the black belt
+    let staff = if t > 7.6 && t < 8.3 { 0.5 } else { 0.1 };
+    if t > 6.5 {
+        master(&st, 4.5, y - 0.1, false, staff);
+    }
+    st.puff(4.5, y - 0.5, seg(t, 6.3, 7.1));
+    let nx = 9.0;
+    let ny = y - (if t > 13.5 { ((t - 13.5) * 6.0).sin().abs() * 0.9 } else { 0.0 });
+    let face = if t > 6.2 && t < 9.5 { Dir::Left } else { Dir::Right };
+    let mouth = if t > 10.0 { st.walk_mouth() * 0.7 } else { 0.1 };
+    if t > 8.0 {
+        let k = seg(t, 8.0, 9.2);
+        let c = st.p(nx, ny);
+        glow(c.x, c.y, st.ts() * (2.6 + 1.5 * k), Color::new(1.0, 0.95, 0.7, 0.4 * (1.0 - k)));
+    }
+    st.burst(nx, ny, seg(t, 8.0, 8.8), Color::new(1.0, 0.95, 0.7, 1.0));
+    st.chomp(nx, ny, face, mouth, 0.0);
+    if t > 10.0 {
+        trophy(&st, nx, ny - 2.6 - 0.6 * ease(seg(t, 10.0, 10.8)));
+        confetti(&st, 10.0);
+    }
+    st.caption(0.3, 3.0, &["BLAZE IS BEATEN.", "HIS FIRE BURNS OUT."]);
+    st.caption(3.0, 6.2, &["THE EMBER GANG BOWS", "TO NUBBY AT LAST."]);
+    st.caption(6.2, 10.0, &["MASTER MOSS TIES ON", "THE BLACK BELT."]);
+    st.caption(10.0, 13.5, &["BULLIES NO MORE -", "NOW THEY ARE FRIENDS."]);
+    st.caption(13.5, FINALE_CARD, &["AND SO ENDS", "THE WAY OF NUBBY."]);
+    let px = v.ts / 7.5;
+    let head = 1.0 - seg(t, FINALE_CARD - 0.5, FINALE_CARD);
+    let c = v.row(14.0, 0.3);
+    font::centered("THE WAY OF NUBBY", c.x, c.y, px * 0.9, Color::new(0.4, 0.95, 0.8, head), 0.6);
+    let c = v.row(14.0, 1.5);
+    font::centered("FINALE", c.x, c.y, px * 1.2, Color::new(1.0, 0.85, 0.3, head), 1.0);
+    if t < FINALE_CARD && (t * 2.0) as i32 % 2 == 0 && t > 1.5 {
+        let c = v.row(14.0, 33.2);
+        font::centered("ENTER OR TAP TO SKIP", c.x, c.y, px * 0.75, Color::new(0.7, 0.75, 0.9, 0.7), 0.0);
+    }
+    // the end card
+    let k = seg(t, FINALE_CARD, FINALE_CARD + 0.8);
+    if k > 0.0 {
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.01, 0.01, 0.04, 0.78 * k));
+        let gold = Color::new(1.0, 0.82, 0.22, k);
+        let rise = (1.0 - ease(k)) * 1.5;
+        let c = v.row(14.0, 5.0 + rise);
+        glow(c.x, c.y + v.ts * 2.5, v.ts * 9.0, Color::new(1.0, 0.75, 0.2, 0.18 * k));
+        font::centered("YOU BEAT", c.x, c.y, px * 2.6, gold, 1.6);
+        let c = v.row(14.0, 8.4 + rise);
+        font::centered("THE GAME!", c.x, c.y, px * 2.6, gold, 1.6);
+        let c = v.row(14.0, 12.6);
+        font::centered("THE END", c.x, c.y, px * 1.1, Color::new(0.4, 0.95, 0.8, k), 0.8);
+        let c = v.row(14.0, 27.0);
+        font::centered("FINAL SCORE", c.x, c.y, px * 0.9, Color::new(0.8, 0.82, 0.95, k), 0.2);
+        let c = v.row(14.0, 28.4);
+        font::centered(&score.to_string(), c.x, c.y, px * 1.8, Color::new(1.0, 1.0, 1.0, k), 1.0);
+        let c = v.row(14.0, 30.9);
+        font::centered(board, c.x, c.y, px * 0.8, Color::new(0.6, 0.85, 1.0, k), 0.3);
+        if t > FINALE_CARD + 1.5 && (t * 2.0) as i32 % 2 == 0 {
+            let c = v.row(14.0, 33.2);
+            font::centered("PRESS ENTER OR TAP", c.x, c.y, px * 0.8, Color::new(1.0, 1.0, 1.0, 0.85), 0.4);
+        }
+    }
+    let f = 1.0 - seg(t, 0.0, 0.6);
+    if f > 0.0 {
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.02, f));
+    }
+}
+

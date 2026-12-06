@@ -95,6 +95,8 @@ pub enum Phase {
     GameOver,
     /// story act between Classic levels
     Intermission(u8),
+    /// the final boss is beaten: the game is won (the app shows the ending)
+    Victory,
 }
 
 #[derive(Clone)]
@@ -153,6 +155,10 @@ pub enum Event {
     ShieldEarned,
     ShieldUp,
     ShieldBlock,
+    /// the final boss was caught (not the last hit)
+    BossHit,
+    /// the final boss is beaten and the game is won
+    Victory,
 }
 
 pub struct Game {
@@ -161,7 +167,7 @@ pub struct Game {
     pub level: u32,
     pub score: u32,
     pub lives: u32,
-    pub extra_given: bool,
+    pub extras_given: u32,
     pub player: Player,
     pub ghosts: Vec<Ghost>,
     pub phase: Phase,
@@ -197,6 +203,14 @@ pub struct Game {
     pub shield_t: f32,
     /// the shield has already blocked a chaser and is fading out
     pub shield_hit: bool,
+    /// hits the final boss can still take (0 = no boss)
+    pub boss_hp: u32,
+    /// the boss stage's full set of dots and pills, for refills
+    pub boss_dots: Vec<u8>,
+    /// time since the last power pill was eaten on the boss stage
+    pub pill_t: f32,
+    /// the final boss was beaten
+    pub won: bool,
 }
 
 /// Seconds for an eaten chaser's eyes to fly home, revive in the pen and step
@@ -323,7 +337,7 @@ impl Game {
             level: 1,
             score: 0,
             lives: START_LIVES,
-            extra_given: false,
+            extras_given: 0,
             player: Player { pos: Vec2::ZERO, dir: Dir::Left, face: Dir::Left, want: Dir::None, stall: 0.0, mouth: 0.0, moving: false },
             ghosts: Vec::new(),
             phase: Phase::Ready,
@@ -356,6 +370,10 @@ impl Game {
             shields_held: 0,
             shield_t: 0.0,
             shield_hit: false,
+            boss_hp: 0,
+            boss_dots: Vec::new(),
+            pill_t: 0.0,
+            won: false,
         };
         g.reset_actors();
         if demo {
@@ -415,20 +433,71 @@ impl Game {
     }
 
     pub fn spec(&self) -> LevelSpec {
+        if self.boss_stage() {
+            let mut s = spec(BOSS_SPEED_LEVEL);
+            s.fright_time = BOSS_FRIGHT;
+            s.flashes = 5;
+            return s;
+        }
         spec(self.level)
+    }
+
+    /// Classic mode's last stage, after level 20: the final boss.
+    pub fn boss_stage(&self) -> bool {
+        self.mode == Mode::Classic && !self.demo && self.level == BOSS_LEVEL
+    }
+
+    /// The boss (Blaze, ghost 0) was caught or trapped. Returns true when
+    /// that was the final hit and the stage is over.
+    fn boss_hit(&mut self, pos: Vec2) -> bool {
+        self.boss_hp -= 1;
+        self.add_score(BOSS_HIT_POINTS);
+        self.popups.push(Popup { pos: pos + vec2(0.0, -1.0), value: BOSS_HIT_POINTS, t: 2.0, ghost: false });
+        self.shake = self.shake.max(0.7);
+        for (k, c) in [[1.0, 0.45, 0.1], [1.0, 0.85, 0.3], [1.0, 0.2, 0.15]].iter().enumerate() {
+            self.burst(pos, *c, 24, 6.0 + k as f32 * 2.5);
+        }
+        if self.boss_hp > 0 {
+            let left = if self.boss_hp == 1 { "ONE MORE HIT!".to_string() } else { format!("{} HITS TO GO", self.boss_hp) };
+            self.notice = Some((format!("BLAZE IS HIT! {}", left), 2.4));
+            self.events.push(Event::BossHit);
+            return false;
+        }
+        self.add_score(BOSS_BEATEN_POINTS);
+        self.popups.push(Popup { pos: pos + vec2(0.0, 1.0), value: BOSS_BEATEN_POINTS, t: LEVEL_DONE_TIME, ghost: false });
+        self.notice = Some(("BLAZE IS BEATEN!".to_string(), LEVEL_DONE_TIME + 0.5));
+        for i in 0..4 {
+            let p = self.ghosts[i].pos;
+            self.burst(p, ghost_rgb(i), 30, 8.0);
+        }
+        self.shake = 1.0;
+        self.fright_t = 0.0;
+        self.phase = Phase::LevelDone;
+        self.phase_t = 0.0;
+        self.bonus = None;
+        self.events.push(Event::LevelClear);
+        true
+    }
+
+    fn start_boss_stage(&mut self) {
+        self.boss_hp = BOSS_HITS;
+        self.boss_dots = self.maze.dots.clone();
+        self.pill_t = 0.0;
+        self.notice = Some(("FINAL BOSS! CATCH BLAZE 3 TIMES".to_string(), READY_TIME + 2.5));
     }
 
     pub fn scatter(&self) -> bool {
         self.mode_idx < 7 && self.mode_idx % 2 == 0
     }
 
-    fn add_score(&mut self, n: u32) {
+    pub fn add_score(&mut self, n: u32) {
         if self.demo {
             return;
         }
         self.score += n;
-        if !self.extra_given && self.score >= EXTRA_LIFE_AT {
-            self.extra_given = true;
+        // a free life every EXTRA_LIFE_AT points (10,000, 20,000, 30,000 ...)
+        while self.score >= EXTRA_LIFE_AT * (self.extras_given + 1) {
+            self.extras_given += 1;
             self.lives += 1;
             self.events.push(Event::ExtraLife);
         }
@@ -507,7 +576,12 @@ impl Game {
             }
             Phase::LevelDone => {
                 self.phase_t += dt;
-                if self.phase_t >= LEVEL_DONE_TIME {
+                if self.phase_t >= LEVEL_DONE_TIME && self.boss_stage() && self.boss_hp == 0 {
+                    self.won = true;
+                    self.phase = Phase::Victory;
+                    self.phase_t = 0.0;
+                    self.events.push(Event::Victory);
+                } else if self.phase_t >= LEVEL_DONE_TIME {
                     match crate::story::act_after(self.level) {
                         Some(act) if self.mode == Mode::Classic && !self.demo => {
                             self.phase = Phase::Intermission(act);
@@ -524,7 +598,7 @@ impl Game {
                     self.next_level();
                 }
             }
-            Phase::GameOver => {
+            Phase::GameOver | Phase::Victory => {
                 self.phase_t += dt;
             }
         }
@@ -542,6 +616,10 @@ impl Game {
             g.dots = 0;
         }
         self.reset_actors();
+        self.boss_hp = 0;
+        if self.boss_stage() {
+            self.start_boss_stage();
+        }
         let k = if self.level >= 8 { self.rng.range(7) } else { (self.level - 1) as usize };
         self.history.push(k);
         if self.history.len() > 7 {
@@ -581,6 +659,23 @@ impl Game {
 
     fn step(&mut self, dt: f32) {
         let sp = self.spec();
+        // boss stage: the power pills come back a while after the last one is eaten
+        if self.boss_hp > 0 && self.boss_stage() {
+            if self.maze.dots.iter().any(|&d| d == 2) {
+                self.pill_t = 0.0;
+            } else {
+                self.pill_t += dt;
+                if self.pill_t >= BOSS_PILL_RESPAWN {
+                    self.pill_t = 0.0;
+                    for k in 0..self.boss_dots.len().min(self.maze.dots.len()) {
+                        if self.boss_dots[k] == 2 {
+                            self.maze.dots[k] = 2;
+                        }
+                    }
+                    self.notice = Some(("POWER PILLS ARE BACK!".to_string(), 2.0));
+                }
+            }
+        }
         if self.shield_t > 0.0 {
             self.shield_t = (self.shield_t - dt).max(0.0);
             if self.shield_t == 0.0 {
@@ -738,7 +833,11 @@ impl Game {
                 self.bonus_spawned += 1;
                 self.spawn_bonus();
             }
-            if self.maze.dots_left() == 0 {
+            if self.maze.dots_left() == 0 && self.boss_hp > 0 {
+                // the boss stage only ends when the boss is beaten: the dots come back
+                self.maze.dots = self.boss_dots.clone();
+                self.notice = Some(("THE DOTS ARE BACK! BEAT BLAZE!".to_string(), 2.2));
+            } else if self.maze.dots_left() == 0 {
                 self.phase = Phase::LevelDone;
                 self.phase_t = 0.0;
                 self.bonus = None;
@@ -963,6 +1062,9 @@ impl Game {
                     }
                 }
                 self.events.push(Event::GhostEaten);
+                if i == 0 && self.boss_hp > 0 && self.boss_hit(pos) {
+                    return;
+                }
                 self.phase = Phase::EatPause;
                 self.phase_t = EAT_PAUSE;
                 return;
@@ -1078,6 +1180,9 @@ impl Game {
                 self.burst(pos, col, 26, 7.0);
                 self.burst(centre, [0.85, 0.9, 1.0], 12, 5.0);
                 self.events.push(Event::TrapKill);
+                if g == 0 && self.boss_hp > 0 && self.boss_hit(pos) {
+                    return;
+                }
                 continue;
             }
             // the hero runs into his own trap

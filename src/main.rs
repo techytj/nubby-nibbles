@@ -5,6 +5,7 @@
 //! Modes: CLASSIC (fixed mazes that rotate as you progress) and RANDOM (a
 //! brand-new maze is generated for every level).
 
+mod achievements;
 mod anthem;
 mod audio;
 mod font;
@@ -48,6 +49,8 @@ enum Screen {
     Intro,
     /// how to play: controls, characters and power-ups
     Help,
+    /// the achievements list
+    Awards,
     Title,
     Play,
     /// typing initials for a new leaderboard place
@@ -58,10 +61,13 @@ enum Screen {
     Sounds,
     /// settings: starting lives, sound on/off, sound test
     Settings,
+    /// the story finale and YOU BEAT THE GAME card after the final boss
+    Ending,
 }
 
 /// Initials being entered for a new leaderboard place.
 struct NameEntry {
+    /// leaderboard index (mode x starting lives), see scores::board
     mode: usize,
     score: u32,
     level: u32,
@@ -119,7 +125,8 @@ struct App {
     pause_sel: usize,
     pause_buttons: Vec<(Rect, usize)>,
     audio: Audio,
-    hi: [u32; 2],
+    /// best score for each leaderboard (mode x starting lives)
+    hi: [u32; scores::COUNT],
     swipe_start: Option<Vec2>,
     buttons: Vec<(Rect, usize)>,
     pause_btn: Rect,
@@ -143,6 +150,13 @@ struct App {
     set_sel: usize,
     /// starting lives choice (index into LIVES_CHOICES; 3 lives on every launch)
     lives_opt: usize,
+    /// lives choice the current game started with (its leaderboard)
+    play_lives: usize,
+    /// seconds into the finale
+    ending_t: f32,
+    /// lives choice shown on the HIGH SCORES screen
+    scores_tab: usize,
+    scores_tabs: Vec<(Rect, usize)>,
     settings_buttons: Vec<(Rect, usize)>,
     test: Option<SelfTest>,
     seed: u64,
@@ -150,6 +164,10 @@ struct App {
     title_t: f32,
     /// time into the opening intro
     intro_t: f32,
+    /// achievements, and unlock pop-ups waiting to show (which, time shown)
+    ach: achievements::Achievements,
+    toasts: Vec<(usize, f32)>,
+    awards_back: Rect,
     /// HOW TO PLAY page shown
     help_tab: usize,
     help_buttons: Vec<(Rect, usize)>,
@@ -165,12 +183,50 @@ fn hiscore_path() -> Option<std::path::PathBuf> {
     Some(base.join("neon-chomp").join("hiscore.txt"))
 }
 
-fn load_hi() -> [u32; 2] {
-    let mut hi = [0, 0];
+fn ach_path() -> Option<std::path::PathBuf> {
+    hiscore_path().map(|p| p.with_file_name("achievements.txt"))
+}
+
+fn load_ach() -> achievements::Achievements {
+    ach_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| achievements::Achievements::from_text(&s))
+        .unwrap_or_else(achievements::Achievements::new)
+}
+
+/// Set for screenshots, previews and the self-test: nothing is written to the
+/// player's saved scores, achievements or settings.
+static NO_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn saving() -> bool {
+    !NO_SAVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn save_ach(a: &achievements::Achievements) {
+    if !saving() {
+        return;
+    }
+    if let Some(p) = ach_path() {
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, a.to_text());
+    }
+}
+
+/// Best scores, one per leaderboard. An old two-number file (Classic, Random)
+/// belongs to the 3-lives boards.
+fn load_hi() -> [u32; scores::COUNT] {
+    let mut hi = [0; scores::COUNT];
     if let Some(p) = hiscore_path() {
         if let Ok(s) = std::fs::read_to_string(p) {
-            for (i, v) in s.split_whitespace().take(2).enumerate() {
-                hi[i] = v.parse().unwrap_or(0);
+            let v: Vec<u32> = s.split_whitespace().map(|v| v.parse().unwrap_or(0)).collect();
+            if v.len() == scores::COUNT {
+                hi.copy_from_slice(&v);
+            } else {
+                for (m, x) in v.iter().take(2).enumerate() {
+                    hi[scores::board(m, 0)] = *x;
+                }
             }
         }
     }
@@ -209,12 +265,16 @@ fn apply_pad(inp: &mut Input, screen: Screen, paused: bool, now: &pad::PadState,
     }
 }
 
-fn save_hi(hi: [u32; 2]) {
+fn save_hi(hi: [u32; scores::COUNT]) {
+    if !saving() {
+        return;
+    }
     if let Some(p) = hiscore_path() {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(p, format!("{} {}", hi[0], hi[1]));
+        let text: Vec<String> = hi.iter().map(|v| v.to_string()).collect();
+        let _ = std::fs::write(p, text.join(" "));
     }
 }
 
@@ -303,10 +363,38 @@ impl App {
         inp
     }
 
+    /// A game is over (lost, or won after the finale): keep the best score,
+    /// then initials for the leaderboard if it made the board, else the title.
+    fn finish_game(&mut self) {
+        if self.test.is_none() {
+            save_hi(self.hi);
+        }
+        let mode = self.board();
+        // a won game is listed one past the boss stage, shown as WIN
+        let level = if self.game.won { tables::BOSS_LEVEL + 1 } else { self.game.level };
+        if self.boards.qualifies(mode, self.game.score) {
+            self.audio.stop_all();
+            self.audio.extra();
+            self.entry = Some(NameEntry { mode, score: self.game.score, level, letters: *b"AAA", cursor: 0 });
+            self.screen = Screen::Entry;
+        } else {
+            self.screen = Screen::Title;
+            self.title_t = 0.0;
+        }
+    }
+
+    /// The leaderboard the current game counts for (its mode and starting lives).
+    fn board(&self) -> usize {
+        scores::board(mode_idx(self.game.mode), self.play_lives)
+    }
+
     fn start_game(&mut self, mode: Mode) {
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         self.game = Game::new(mode, self.seed, false);
         self.game.lives = tables::LIVES_CHOICES[self.lives_opt];
+        self.play_lives = self.lives_opt;
+        self.ach.start_game();
+        self.toasts.clear();
         self.screen = Screen::Play;
         self.paused = false;
         self.audio.stop_all();
@@ -316,6 +404,22 @@ impl App {
 
     fn handle_events(&mut self) {
         let evs: Vec<Event> = self.game.events.drain(..).collect();
+        let mut save = false;
+        for &e in &evs {
+            self.ach.on_event(e, &self.game);
+            save |= matches!(e, Event::LevelClear | Event::Death);
+        }
+        self.ach.check(&self.game);
+        if !self.ach.fresh.is_empty() {
+            for i in self.ach.fresh.drain(..) {
+                self.toasts.push((i, 0.0));
+            }
+            self.audio.fruit();
+            save = true;
+        }
+        if save && self.test.is_none() {
+            save_ach(&self.ach);
+        }
         for e in evs {
             match e {
                 Event::Intro => self.audio.intro(),
@@ -334,6 +438,8 @@ impl App {
                 Event::ShieldEarned => {}
                 Event::ShieldUp => self.audio.shield_up(),
                 Event::ShieldBlock => self.audio.shield_block(),
+                Event::BossHit => self.audio.shield_block(),
+                Event::Victory => self.audio.clear(),
             }
         }
         self.demo.events.clear();
@@ -344,6 +450,10 @@ impl App {
             return self.sound_now.and_then(|i| jukebox::CUES[i].kind.looped()).unwrap_or(Loop::None);
         }
         let g = &self.game;
+        if self.screen == Screen::Ending {
+            // the story ballad, then the anthem on the end card
+            return if self.ending_t < story::FINALE_CARD { Loop::Story } else { Loop::Fright };
+        }
         if self.screen == Screen::Play && !self.paused {
             if let Phase::Intermission(_) = g.phase {
                 return Loop::Story;
@@ -375,6 +485,15 @@ impl App {
     }
 
     fn update(&mut self, inp: Input, dt: f32) {
+        let was_playing = self.screen == Screen::Play;
+        self.update_inner(inp, dt);
+        // keep this game's dot and catch counts when leaving play (quit to title, game over)
+        if was_playing && self.screen != Screen::Play && self.test.is_none() {
+            save_ach(&self.ach);
+        }
+    }
+
+    fn update_inner(&mut self, inp: Input, dt: f32) {
         if inp.mute {
             self.audio.toggle_mute();
         }
@@ -383,7 +502,22 @@ impl App {
                 self.audio.toggle_mute();
             }
         }
+        if let Some(first) = self.toasts.first_mut() {
+            first.1 += dt;
+            if first.1 >= achievements::TOAST_TIME {
+                self.toasts.remove(0);
+            }
+        }
         match self.screen {
+            Screen::Awards => {
+                self.title_t += dt;
+                let tapped = inp.tap.map_or(false, |t| self.awards_back.contains(t));
+                if inp.pause || inp.start || tapped {
+                    self.audio.select();
+                    self.screen = Screen::Title;
+                    self.title_t = 0.0;
+                }
+            }
             Screen::Intro => {
                 if self.intro_t == 0.0 {
                     self.audio.intro();
@@ -429,11 +563,11 @@ impl App {
             Screen::Title => {
                 self.title_t += dt;
                 if inp.menu_up {
-                    self.menu = (self.menu + 5) % 6;
+                    self.menu = (self.menu + 6) % 7;
                     self.audio.select();
                 }
                 if inp.menu_down {
-                    self.menu = (self.menu + 1) % 6;
+                    self.menu = (self.menu + 1) % 7;
                     self.audio.select();
                 }
                 let mut chosen = None;
@@ -458,18 +592,24 @@ impl App {
                     Some(3) => {
                         self.menu = 3;
                         self.audio.select();
-                        self.scores_hl = None;
-                        self.scores_t = 0.0;
-                        self.screen = Screen::Scores;
+                        self.screen = Screen::Awards;
                     }
                     Some(4) => {
                         self.menu = 4;
                         self.audio.select();
-                        self.set_sel = 0;
-                        self.screen = Screen::Settings;
+                        self.scores_hl = None;
+                        self.scores_t = 0.0;
+                        self.scores_tab = self.lives_opt;
+                        self.screen = Screen::Scores;
                     }
                     Some(5) => {
                         self.menu = 5;
+                        self.audio.select();
+                        self.set_sel = 0;
+                        self.screen = Screen::Settings;
+                    }
+                    Some(6) => {
+                        self.menu = 6;
                         if self.test.is_none() {
                             save_hi(self.hi);
                         }
@@ -576,24 +716,40 @@ impl App {
                     self.game.update(step);
                     left -= step;
                 }
-                let mi = mode_idx(self.game.mode);
+                let mi = self.board();
                 if self.game.score > self.hi[mi] {
                     self.hi[mi] = self.game.score;
                 }
                 self.handle_events();
                 if self.game.phase == Phase::GameOver && self.game.phase_t >= tables::GAME_OVER_TIME {
-                    if self.test.is_none() {
-                        save_hi(self.hi);
+                    self.finish_game();
+                } else if self.game.phase == Phase::Victory {
+                    // the final boss is beaten: on to the finale
+                    self.audio.stop_all();
+                    self.ending_t = 0.0;
+                    self.screen = Screen::Ending;
+                }
+            }
+            Screen::Ending => {
+                let before = self.ending_t;
+                self.ending_t += dt;
+                for &(ct, kind) in story::FINALE_CUES.iter() {
+                    if before < ct && self.ending_t >= ct {
+                        match kind {
+                            0 => self.audio.eat_ghost(),
+                            1 => self.audio.select(),
+                            _ => self.audio.extra(),
+                        }
                     }
-                    let mode = mode_idx(self.game.mode);
-                    if self.boards.qualifies(mode, self.game.score) {
+                }
+                // a moment of grace first, so a button held from the last catch can't skip it
+                let tapped = inp.tap.map_or(false, |t| !self.mute_btn.contains(t));
+                if self.ending_t > 1.5 && (inp.start || inp.pause || tapped) {
+                    if self.ending_t < story::FINALE_CARD {
+                        self.ending_t = story::FINALE_CARD;
+                    } else if self.ending_t > story::FINALE_CARD + 1.0 {
                         self.audio.stop_all();
-                        self.audio.extra();
-                        self.entry = Some(NameEntry { mode, score: self.game.score, level: self.game.level, letters: *b"AAA", cursor: 0 });
-                        self.screen = Screen::Entry;
-                    } else {
-                        self.screen = Screen::Title;
-                        self.title_t = 0.0;
+                        self.finish_game();
                     }
                 }
             }
@@ -603,7 +759,15 @@ impl App {
             Screen::Scores => {
                 self.scores_t += dt;
                 let tapped_back = inp.tap.map_or(false, |t| self.back_btn.contains(t));
-                if inp.start || inp.pause || tapped_back {
+                // left / right (or a tap on a tab) switches between the 3, 5 and 7 lives boards
+                let n = scores::PER_MODE as i32;
+                let step = if inp.arrows[2] { -1 } else if inp.arrows[3] { 1 } else { 0 };
+                let tapped_tab = inp.tap.and_then(|t| self.scores_tabs.iter().find(|(r, _)| r.contains(t)).map(|(_, k)| *k));
+                if step != 0 || tapped_tab.is_some() {
+                    self.scores_tab = tapped_tab.unwrap_or(((self.scores_tab as i32 + step).rem_euclid(n)) as usize);
+                    self.scores_t = 0.0;
+                    self.audio.select();
+                } else if inp.start || inp.pause || tapped_back {
                     self.audio.select();
                     self.screen = Screen::Title;
                     self.title_t = 0.0;
@@ -640,6 +804,9 @@ impl App {
                 let t = self.title_t;
                 self.help_buttons = menus::draw_help(&v, self.help_tab, t, self.pad.brand());
             }
+            Screen::Awards => {
+                self.awards_back = achievements::draw_screen(&v, &self.ach, self.title_t);
+            }
             Screen::Title => {
                 render::draw_game(&v, &self.demo, 0, false);
                 self.draw_title(&v);
@@ -648,12 +815,20 @@ impl App {
             Screen::Scores => self.draw_scores(&v),
             Screen::Sounds => self.draw_sounds(&v),
             Screen::Settings => self.draw_settings(&v),
+            Screen::Ending => {
+                let (m, opt) = scores::split(self.board());
+                let label = format!("{} MODE - {} LIVES", if m == 0 { "CLASSIC" } else { "RANDOM" }, tables::LIVES_CHOICES[opt]);
+                story::finale(&v, self.ending_t, self.game.score, &label);
+            }
             Screen::Play => {
-                let mi = mode_idx(self.game.mode);
+                let mi = self.board();
                 if let Phase::Intermission(act) = self.game.phase {
                     story::draw(&v, act, self.game.phase_t);
                 } else {
                     render::draw_game(&v, &self.game, self.hi[mi], true);
+                }
+                if let Some(&(i, t)) = self.toasts.first() {
+                    achievements::draw_toast(&v, i, t);
                 }
                 self.hud_drawn = true;
                 if self.paused {
@@ -787,6 +962,7 @@ impl App {
             self.boards.save();
             self.hi[e.mode] = self.hi[e.mode].max(e.score);
             self.scores_hl = rank.map(|r| (e.mode, r));
+            self.scores_tab = scores::split(e.mode).1;
             self.scores_t = 0.0;
             self.audio.extra();
             self.screen = Screen::Scores;
@@ -817,10 +993,11 @@ impl App {
         let gold = Color::new(1.0, 0.82, 0.22, 1.0);
         let c = v.row(14.0, 2.5);
         font::centered("NEW HIGH SCORE!", c.x, c.y, px * 2.2, gold, 1.4);
-        let mode = if e.mode == 0 { "CLASSIC MODE" } else { "RANDOM MAZE MODE" };
+        let (m, opt) = scores::split(e.mode);
+        let mode = if m == 0 { "CLASSIC" } else { "RANDOM MAZE" };
         let rank = self.boards.rank_of(e.mode, e.score) + 1;
         let c = v.row(14.0, 6.6);
-        font::centered(&format!("{}  -  RANK {}", mode, rank), c.x, c.y, px, Color::new(0.5, 0.9, 1.0, 1.0), 0.6);
+        font::centered(&format!("{} - {} LIVES - RANK {}", mode, tables::LIVES_CHOICES[opt], rank), c.x, c.y, px, Color::new(0.5, 0.9, 1.0, 1.0), 0.6);
         let c = v.row(14.0, 8.6);
         font::centered(&format!("{}", e.score), c.x, c.y, px * 2.4, WHITE, 1.0);
         let c = v.row(14.0, 12.4);
@@ -1209,16 +1386,34 @@ impl App {
         let gold = Color::new(1.0, 0.82, 0.22, 1.0);
         let c = v.row(14.0, 0.8);
         font::centered("HIGH SCORES", c.x, c.y, px * 2.2, gold, 1.4);
+        // one tab per starting-lives choice
+        self.scores_tabs.clear();
+        let mint = Color::new(0.45, 1.0, 0.82, 1.0);
+        for (k, n) in tables::LIVES_CHOICES.iter().enumerate() {
+            let tl = v.row(3.0 + k as f32 * 7.5, 3.7);
+            let r = Rect::new(tl.x, tl.y, ts * 7.0, ts * 2.0);
+            let on = k == self.scores_tab;
+            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(mint.r * 0.14, mint.g * 0.14, mint.b * 0.16, if on { 0.85 } else { 0.4 }));
+            if on {
+                render::glow(r.x + r.w / 2.0, r.y + r.h / 2.0, ts * 3.2, Color::new(mint.r, mint.g, mint.b, 0.12));
+            }
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.08, Color::new(mint.r, mint.g, mint.b, if on { 1.0 } else { 0.35 }));
+            let label = format!("{} LIVES", n);
+            let lp = px * 0.9;
+            font::centered(&label, r.x + r.w / 2.0, r.y + r.h / 2.0 - lp * 3.5, lp, if on { WHITE } else { Color::new(0.6, 0.66, 0.78, 1.0) }, if on { 0.8 } else { 0.0 });
+            self.scores_tabs.push((r, k));
+        }
         let heads = [("CLASSIC MODE", Color::new(0.3, 0.75, 1.0, 1.0)), ("RANDOM MAZE MODE", Color::new(1.0, 0.45, 0.8, 1.0))];
-        for (m, (head, hc)) in heads.iter().enumerate() {
-            let top = 4.4 + m as f32 * 14.6;
+        for (mi, (head, hc)) in heads.iter().enumerate() {
+            let m = scores::board(mi, self.scores_tab);
+            let top = 6.6 + mi as f32 * 13.1;
             let c = v.row(14.0, top);
             font::centered(head, c.x, c.y, px * 1.1, *hc, 0.8);
             let line_a = v.row(3.0, top + 1.35);
             let line_b = v.row(25.0, top + 1.35);
             draw_line(line_a.x, line_a.y, line_b.x, line_b.y, ts * 0.06, Color::new(hc.r, hc.g, hc.b, 0.45));
             for i in 0..scores::SIZE {
-                let y = top + 1.9 + i as f32 * 1.2;
+                let y = top + 1.9 + i as f32 * 1.05;
                 let hl = self.scores_hl == Some((m, i));
                 let blink = hl && ((t * 4.0) as i32) % 2 == 0;
                 let e = self.boards.lists[m].get(i);
@@ -1230,12 +1425,22 @@ impl App {
                     Color::new(0.45, 0.48, 0.6, 0.7)
                 };
                 let glow = if hl { 1.0 } else { 0.0 };
-                let p = px * 0.95;
+                let p = px * 0.9;
                 let rank = format!("{}.", i + 1);
                 let rp = v.row(6.2, y);
                 font::glow_text(&rank, rp.x - font::text_w(&rank, p), rp.y, p, col, glow);
                 let (name, score, lv) = match e {
-                    Some(e) => (e.name.clone(), format!("{}", e.score), format!("LV {}", e.level)),
+                    Some(e) => {
+                        // Classic: one past the boss stage means the game was won
+                        let lv = if mi == 0 && e.level > tables::BOSS_LEVEL {
+                            "WIN".to_string()
+                        } else if mi == 0 && e.level == tables::BOSS_LEVEL {
+                            "BOSS".to_string()
+                        } else {
+                            format!("LV {}", e.level)
+                        };
+                        (e.name.clone(), format!("{}", e.score), lv)
+                    }
                     None => ("---".to_string(), "-".to_string(), String::new()),
                 };
                 let np = v.row(7.6, y);
@@ -1300,20 +1505,31 @@ impl App {
             self.buttons.push((r, i));
         }
 
-        // how to play
-        let top = v.row(3.0, 20.6);
-        let r = Rect::new(top.x, top.y, ts * 22.0, ts * 2.3);
-        let sel = self.menu == 2;
-        let violet = Color::new(0.7, 0.55, 1.0, 1.0);
-        card(r, violet, sel);
-        font::centered("HOW TO PLAY", r.x + r.w / 2.0, r.y + (r.h - px * 7.0) / 2.0, px, if sel { WHITE } else { Color::new(0.85, 0.82, 0.95, 1.0) }, if sel { 1.0 } else { 0.0 });
-        self.buttons.push((r, 2));
+        // how to play and achievements, side by side
+        let got = format!("{}/{}", self.ach.count(), achievements::LIST.len());
+        for (k, (label, idx, edge)) in [("HOW TO PLAY", 2usize, Color::new(0.7, 0.55, 1.0, 1.0)), ("ACHIEVEMENTS", 3usize, Color::new(1.0, 0.7, 0.3, 1.0))].into_iter().enumerate() {
+            let top = v.row(3.0 + k as f32 * 11.25, 20.6);
+            let r = Rect::new(top.x, top.y, ts * 10.75, ts * 2.3);
+            let sel = self.menu == idx;
+            card(r, edge, sel);
+            let lp = (px * 0.9).min(r.w * 0.8 / font::text_w(label, 1.0).max(1.0));
+            let ty = if idx == 3 { r.y + ts * 0.35 } else { r.y + (r.h - lp * 7.0) / 2.0 };
+            font::centered(label, r.x + r.w / 2.0, ty, lp, if sel { WHITE } else { Color::new(0.88, 0.84, 0.95, 1.0) }, if sel { 1.0 } else { 0.0 });
+            if idx == 3 {
+                let gp = px * 0.55;
+                let gw = font::text_w(&got, gp);
+                let gx = r.x + r.w / 2.0 - gw / 2.0 + ts * 0.35;
+                achievements::trophy(vec2(gx - ts * 0.5, r.y + ts * 1.62), ts * 0.32, Color::new(1.0, 0.82, 0.22, 1.0));
+                font::glow_text(&got, gx, r.y + ts * 1.42, gp, Color::new(1.0, 0.82, 0.22, 0.95), 0.0);
+            }
+            self.buttons.push((r, idx));
+        }
 
         // high scores, settings and quit, side by side
         for (k, (label, idx, edge)) in [
-            ("HIGH SCORES", 3usize, Color::new(1.0, 0.82, 0.25, 1.0)),
-            ("SETTINGS", 4usize, Color::new(0.45, 1.0, 0.82, 1.0)),
-            ("QUIT", 5usize, Color::new(1.0, 0.42, 0.42, 1.0)),
+            ("HIGH SCORES", 4usize, Color::new(1.0, 0.82, 0.25, 1.0)),
+            ("SETTINGS", 5usize, Color::new(0.45, 1.0, 0.82, 1.0)),
+            ("QUIT", 6usize, Color::new(1.0, 0.42, 0.42, 1.0)),
         ]
         .into_iter()
         .enumerate()
@@ -1329,7 +1545,12 @@ impl App {
 
         // best scores, kept quiet at the bottom
         let c = v.row(14.0, 33.2);
-        let hs = format!("BEST  CLASSIC {}   RANDOM {}", self.hi[0], self.hi[1]);
+        let hs = format!(
+            "BEST WITH {} LIVES  CLASSIC {}  RANDOM {}",
+            tables::LIVES_CHOICES[self.lives_opt],
+            self.hi[scores::board(0, self.lives_opt)],
+            self.hi[scores::board(1, self.lives_opt)]
+        );
         font::centered(&hs, c.x, c.y, px * 0.7, Color::new(1.0, 0.82, 0.22, 0.75), 0.3);
     }
 }
@@ -1414,8 +1635,9 @@ fn leaderboard_check(app: &mut App) -> (&'static str, bool, String) {
     }
     app.update(Input { arrows: [true, false, false, false], ..Input::default() }, 1.0 / 60.0); // B -> C
     app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
-    let saved = app.boards.lists[1].first().map_or(false, |e| e.name == "NUC" && e.score == 4321 && e.level == 3);
-    let shown = app.screen == Screen::Scores && app.scores_hl == Some((1, 0));
+    let rb = scores::board(1, 0);
+    let saved = app.boards.lists[rb].first().map_or(false, |e| e.name == "NUC" && e.score == 4321 && e.level == 3);
+    let shown = app.screen == Screen::Scores && app.scores_hl == Some((rb, 0)) && app.scores_tab == 0;
     app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
     let back = app.screen == Screen::Title;
     // title -> HIGH SCORES
@@ -1423,16 +1645,39 @@ fn leaderboard_check(app: &mut App) -> (&'static str, bool, String) {
     app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
     app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
     app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
+    app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
     app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
     let from_title = app.screen == Screen::Scores;
+    // right arrow turns to the 5-lives boards
+    app.update(Input { arrows: [false, false, false, true], ..Input::default() }, 1.0 / 60.0);
+    let tab5 = app.scores_tab == 1;
     app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
-    let ok = sorted && capped && cut && to_entry && saved && shown && back && from_title && app.screen == Screen::Title;
+    let back2 = app.screen == Screen::Title;
+    // a 5-lives game goes on the 5-lives board only, with its own best score
+    app.lives_opt = 1;
+    let hi3_before = app.hi[scores::board(0, 0)];
+    app.hi[scores::board(0, 1)] = 0;
+    app.start_game(Mode::Classic);
+    app.game.score = 9000;
+    app.game.level = 4;
+    app.game.phase = Phase::GameOver;
+    app.game.phase_t = tables::GAME_OVER_TIME;
+    app.update(Input::default(), 1.0 / 60.0);
+    let entry5 = app.screen == Screen::Entry && app.entry.as_ref().map_or(false, |e| e.mode == scores::board(0, 1));
+    app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
+    let b5 = scores::board(0, 1);
+    let own_board = app.boards.lists[b5].len() == 1 && app.boards.lists[scores::board(0, 0)].is_empty() && app.boards.lists[scores::board(0, 2)].is_empty();
+    let own_best = app.hi[b5] == 9000 && app.hi[scores::board(0, 0)] == hi3_before;
+    let shows5 = app.screen == Screen::Scores && app.scores_tab == 1;
+    app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
+    app.lives_opt = 0;
+    let ok = sorted && capped && cut && to_entry && saved && shown && back && from_title && tab5 && back2 && entry5 && own_board && own_best && shows5 && app.screen == Screen::Title;
     (
         "leaderboard",
         ok,
         format!(
-            "top-10 per mode kept sorted {} and capped at 10 {}; qualifying cut-off right {}; game over with 4321 opens initials entry {}; typed N-U-B, arrow up -> NUC saved as Random #1 with level 3 {}; scores screen highlights it {}; back to title {}; title HIGH SCORES opens the boards {}",
-            sorted, capped, cut, to_entry, saved, shown, back, from_title
+            "top-10 per mode kept sorted {} and capped at 10 {}; qualifying cut-off right {}; game over with 4321 opens initials entry {}; typed N-U-B, arrow up -> NUC saved as Random 3-lives #1 with level 3 {}; scores screen highlights it on the 3 LIVES tab {}; back to title {}; title HIGH SCORES opens the boards {}; right arrow turns to 5 LIVES {}; back {}; a 5-lives game over asks for initials for the 5-lives board {}; saved only there {}; with its own best score {}; scores screen opens on 5 LIVES {}",
+            sorted, capped, cut, to_entry, saved, shown, back, from_title, tab5, back2, entry5, own_board, own_best, shows5
         ),
     )
 }
@@ -1465,6 +1710,188 @@ fn new_maze_check(app: &mut App) -> (&'static str, bool, String) {
         format!(
             "Random mode N key gives a different maze with score, lives and level kept {}; all dots back and READY shown {}; tapping the button does the same {}; Classic mode ignores it {}",
             changed, fresh, tapped, classic_ignored
+        ),
+    )
+}
+
+/// Extra lives come every 10,000 points, and achievements unlock from game
+/// events, pop up during play and open from the title.
+/// Final boss and ending: level 20 leads to the boss stage (not a 21st level),
+/// power pills frighten there, each catch is a hit, running out of pills or
+/// dots never ends or stalls the stage, the third hit wins, and the finale
+/// leads to initials on the right board (listed as WIN) and back to the title.
+/// Random mode and the title demo never get a boss.
+fn boss_check(app: &mut App) -> (&'static str, bool, String) {
+    // the measured run is put back afterwards
+    let kept = std::mem::replace(&mut app.game, Game::new(Mode::Classic, 1, false));
+    let kept_screen = app.screen;
+    let kept_boards = std::mem::replace(&mut app.boards, scores::Boards::empty());
+    let kept_hi = app.hi;
+    let r = boss_steps(app);
+    app.game = kept;
+    app.screen = kept_screen;
+    app.boards = kept_boards;
+    app.hi = kept_hi;
+    app.entry = None;
+    app.toasts.clear();
+    r
+}
+
+fn boss_steps(app: &mut App) -> (&'static str, bool, String) {
+    let one = 1.0 / 60.0;
+    // no boss in Random mode or the demo
+    let mut rg = Game::new(Mode::Random, 5, false);
+    rg.level = tables::FINAL_LEVEL;
+    rg.next_level();
+    let mut dg = Game::new(Mode::Classic, 5, true);
+    dg.level = tables::FINAL_LEVEL;
+    dg.next_level();
+    let no_boss = !rg.boss_stage() && rg.boss_hp == 0 && !dg.boss_stage() && dg.boss_hp == 0;
+
+    // level 20 cleared -> the boss stage
+    app.lives_opt = 0;
+    app.start_game(Mode::Classic);
+    app.game.level = tables::FINAL_LEVEL;
+    app.game.phase = Phase::LevelDone;
+    app.game.phase_t = tables::LEVEL_DONE_TIME;
+    app.game.update(one);
+    let g = &mut app.game;
+    let reached = g.level == tables::BOSS_LEVEL && g.boss_stage() && g.boss_hp == tables::BOSS_HITS && g.phase == Phase::Ready;
+    let fright = g.spec().fright_time > 0.0;
+    g.phase = Phase::Playing;
+    // keep the other three in the pen so only Blaze is near
+    let hit = |g: &mut Game| {
+        for i in 1..4 {
+            g.ghosts[i].state = GState::Pen;
+        }
+        g.fright_t = 3.0;
+        g.ghosts[0].state = GState::Active;
+        g.ghosts[0].fright = true;
+        g.ghosts[0].pos = g.player.pos;
+        g.phase = Phase::Playing;
+        g.update(one);
+    };
+    hit(g);
+    let hit1 = g.boss_hp == tables::BOSS_HITS - 1 && g.phase == Phase::EatPause;
+    // pills all gone: they come back, the stage carries on
+    g.phase = Phase::Playing;
+    for d in g.maze.dots.iter_mut() {
+        if *d == 2 {
+            *d = 0;
+        }
+    }
+    let mut frames = 0;
+    while !g.maze.dots.iter().any(|&d| d == 2) && frames < 60 * 10 {
+        for i in 0..4 {
+            g.ghosts[i].state = GState::Pen;
+        }
+        g.update(one);
+        frames += 1;
+    }
+    let pills_back = g.maze.dots.iter().filter(|&&d| d == 2).count() == g.boss_dots.iter().filter(|&&d| d == 2).count() && g.phase == Phase::Playing;
+    let pill_secs = frames as f32 / 60.0;
+    // dots all gone: they come back instead of ending the stage
+    let pt = game::tile_of(g.player.pos);
+    for d in g.maze.dots.iter_mut() {
+        *d = 0;
+    }
+    let idx = (pt.1 * maze::W + pt.0) as usize;
+    g.maze.dots[idx] = 1;
+    g.update(one);
+    let dots_back = g.maze.dots_left() > 100 && g.phase == Phase::Playing;
+    hit(g);
+    let hit2 = g.boss_hp == 1;
+    hit(g);
+    let beaten = g.boss_hp == 0 && g.phase == Phase::LevelDone && g.events.contains(&Event::LevelClear);
+    // through the app: the finale, then initials on the 3-lives Classic board
+    app.boards = scores::Boards::empty();
+    app.screen = Screen::Play;
+    app.update(Input::default(), tables::LEVEL_DONE_TIME + 0.1);
+    app.update(Input::default(), one);
+    let ending = app.screen == Screen::Ending && app.game.won;
+    app.update(Input { start: true, ..Input::default() }, one);
+    let grace = app.screen == Screen::Ending && app.ending_t < 1.0;
+    app.update(Input::default(), 1.6);
+    app.update(Input { start: true, ..Input::default() }, one);
+    let skipped = (app.ending_t - story::FINALE_CARD).abs() < 0.01;
+    app.update(Input::default(), 1.2);
+    app.update(Input { start: true, ..Input::default() }, one);
+    let to_entry = app.screen == Screen::Entry && app.entry.as_ref().map_or(false, |e| e.mode == scores::board(0, 0) && e.level == tables::BOSS_LEVEL + 1);
+    app.update(Input { start: true, ..Input::default() }, one);
+    let listed = app.boards.lists[scores::board(0, 0)].first().map_or(false, |e| e.level == tables::BOSS_LEVEL + 1);
+    app.update(Input { start: true, ..Input::default() }, one);
+    let home = app.screen == Screen::Title;
+    let ok = no_boss && reached && fright && hit1 && pills_back && dots_back && hit2 && beaten && ending && grace && skipped && to_entry && listed && home;
+    (
+        "boss",
+        ok,
+        format!(
+            "no boss in Random or the demo {}; clearing level 20 opens the FINAL BOSS stage with 3 hits {}; power pills frighten there {}; 1st catch of Blaze is a hit {}; pills come back {:.1} s after the last {}; eating every dot refills them instead of ending {}; 2nd hit {}; 3rd hit beats him and clears {}; the finale plays {}; it ignores Enter for the first moment {}; Enter skips to the end card {}; then initials for the Classic 3-lives board {}; listed as WIN {}; back to the title {}",
+            no_boss, reached, fright, hit1, pill_secs, pills_back, dots_back, hit2, beaten, ending, grace, skipped, to_entry, listed, home
+        ),
+    )
+}
+
+fn achievements_check(app: &mut App) -> (&'static str, bool, String) {
+    // free lives at 10k, 20k, 30k ...
+    let mut g = Game::new(Mode::Classic, 3, false);
+    let l0 = g.lives;
+    g.add_score(9_990);
+    let none_yet = g.lives == l0;
+    g.add_score(15_010);
+    let two = g.lives == l0 + 2;
+    g.add_score(5_000);
+    let three = g.lives == l0 + 3 && g.extras_given == 3;
+    let lives_ok = none_yet && two && three;
+
+    // achievements
+    let saved = std::mem::replace(&mut app.ach, achievements::Achievements::new());
+    let saved_game = std::mem::replace(&mut app.game, Game::new(Mode::Random, 9, false));
+    let saved_screen = (app.screen, app.menu);
+    app.ach.start_game();
+    app.toasts.clear();
+    app.game.events.push(Event::LevelClear);
+    app.handle_events();
+    let first = app.ach.unlocked[0] && app.ach.unlocked[3] && app.ach.unlocked[4];
+    let toast = app.toasts.first().map_or(false, |t| t.0 == 0);
+    app.game.combo = 4;
+    app.game.events.push(Event::GhostEaten);
+    app.handle_events();
+    let sweep = app.ach.unlocked[5] && app.ach.unlocked[6];
+    app.game.score = 52_000;
+    app.handle_events();
+    let roller = app.ach.unlocked[12] && !app.ach.unlocked[13];
+    let round = achievements::Achievements::from_text(&app.ach.to_text());
+    let saved_ok = round.unlocked == app.ach.unlocked && round.catches == app.ach.catches;
+    let mut fade = 0;
+    while !app.toasts.is_empty() && fade < 2000 {
+        app.update(Input::default(), 1.0 / 60.0);
+        fade += 1;
+    }
+    let toasts_clear = app.toasts.is_empty();
+    // title -> ACHIEVEMENTS and back
+    app.screen = Screen::Title;
+    app.menu = 0;
+    let down = Input { menu_down: true, ..Input::default() };
+    for _ in 0..3 {
+        app.update(down, 1.0 / 60.0);
+    }
+    app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
+    let opened = app.screen == Screen::Awards;
+    app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
+    let back = app.screen == Screen::Title;
+    let count = app.ach.count();
+    app.ach = saved;
+    app.game = saved_game;
+    app.screen = saved_screen.0;
+    app.menu = saved_screen.1;
+    let ok = lives_ok && first && toast && sweep && roller && saved_ok && toasts_clear && opened && back;
+    (
+        "achievements",
+        ok,
+        format!(
+            "extra life every 10,000: none at 9,990 {}, two by 25,000 {}, third at 30,000 {}; first Random maze clear unlocks FIRST CLEAR, FLAWLESS and EXPLORER {} with a pop-up {}; a 4th catch unlocks BULLY BUSTER and CLEAN SWEEP {}; 52,000 points unlocks HIGH ROLLER but not LEGEND {}; {} of {} unlocked, saved and reloaded the same {}; pop-ups clear after showing {}; title ACHIEVEMENTS opens {} and Esc goes back {}",
+            none_yet, two, three, first, toast, sweep, roller, count, achievements::LIST.len(), saved_ok, toasts_clear, opened, back
         ),
     )
 }
@@ -1532,7 +1959,7 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     app.menu = 0;
     let down = Input { menu_down: true, ..Input::default() };
     let enter = Input { start: true, ..Input::default() };
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.update(down, 1.0 / 60.0);
     }
     app.update(enter, 1.0 / 60.0);
@@ -1860,6 +2287,8 @@ fn finish_self_test(app: &App) {
         (t.extra[1].0, t.extra[1].1, t.extra[1].2.clone()),
         (t.extra[2].0, t.extra[2].1, t.extra[2].2.clone()),
         (t.extra[3].0, t.extra[3].1, t.extra[3].2.clone()),
+        (t.extra[4].0, t.extra[4].1, t.extra[4].2.clone()),
+        (t.extra[5].0, t.extra[5].1, t.extra[5].2.clone()),
         { let c = controller_check(); (c.0, c.1, c.2) },
         ("modes", s1 != s2 && c1 == c2, format!("random mode level 1->2 maze changed: {}; classic levels 1-2 share maze: {}", s1 != s2, c1 == c2)),
     ];
@@ -1891,6 +2320,9 @@ async fn game_main() {
     let shot = arg("--screenshot");
     let test_path = arg("--self-test");
     let check_mode = shot.is_some() || test_path.is_some();
+    if check_mode {
+        NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if args.iter().any(|a| a == "--timing") {
         for lv in [1u32, 5, 9] {
             let sp = tables::spec(lv);
@@ -2018,7 +2450,7 @@ async fn game_main() {
         pause_sel: 0,
         pause_buttons: Vec::new(),
         audio,
-        hi: if check_mode { [0, 0] } else { load_hi() },
+        hi: if check_mode { [0; scores::COUNT] } else { load_hi() },
         swipe_start: None,
         buttons: Vec::new(),
         pause_btn: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -2038,19 +2470,26 @@ async fn game_main() {
         sound_buttons: Vec::new(),
         set_sel: 0,
         lives_opt: 0,
+        play_lives: 0,
+        ending_t: 0.0,
+        scores_tab: 0,
+        scores_tabs: Vec::new(),
         settings_buttons: Vec::new(),
         test: test_path.map(|p| SelfTest { path: p, frame: 0, started: false, play_t: 0.0, start_dots: 0, hud_frames: 0, script_done: false, pause_log: Vec::new(), pause_ok: true, title_quit: (false, String::new()), extra: Vec::new() }),
         seed,
         demo_t: 0.0,
         title_t: 0.0,
         intro_t: 0.0,
+        ach: if check_mode { achievements::Achievements::new() } else { load_ach() },
+        toasts: Vec::new(),
+        awards_back: Rect::new(-10.0, -10.0, 0.0, 0.0),
         help_tab: 0,
         help_buttons: Vec::new(),
         hud_drawn: false,
         pad: if check_mode { pad::Pads::none() } else { pad::Pads::new() },
     };
     app.game.events.clear();
-    for i in 0..2 {
+    for i in 0..scores::COUNT {
         app.hi[i] = app.hi[i].max(app.boards.best(i));
     }
     if let Some(which) = arg("--show") {
@@ -2058,7 +2497,7 @@ async fn game_main() {
         for (k, n) in ["NUB", "ZOE", "MAX", "SKY", "ACE", "JAY", "KIT"].iter().enumerate() {
             app.boards.insert(0, scores::Entry { name: n.to_string(), score: 24000 - k as u32 * 2900, level: 9 - k as u32 });
             if k < 4 {
-                app.boards.insert(1, scores::Entry { name: n.to_string(), score: 18000 - k as u32 * 3100, level: 7 - k as u32 });
+                app.boards.insert(scores::board(1, 0), scores::Entry { name: n.to_string(), score: 18000 - k as u32 * 3100, level: 7 - k as u32 });
             }
         }
         if let Some(n) = arg("--pad-name") {
@@ -2070,6 +2509,51 @@ async fn game_main() {
             // --show intro2.5 shows the intro 2.5 seconds in
             app.screen = Screen::Intro;
             app.intro_t = t.parse().unwrap_or(2.6);
+        } else if which == "awards" {
+            app.screen = Screen::Awards;
+            for i in [0usize, 3, 5, 6, 11] {
+                app.ach.unlocked[i] = true;
+            }
+            app.ach.catches = 37;
+            app.ach.dots = 4200;
+        } else if let Some(t) = which.strip_prefix("finale") {
+            // --show finale9 shows the ending 9 seconds in
+            app.start_game(Mode::Classic);
+            app.game.score = 284_650;
+            app.ending_t = t.parse().unwrap_or(9.0);
+            app.screen = Screen::Ending;
+        } else if which == "bossready" {
+            app.start_game(Mode::Classic);
+            app.game.level = tables::FINAL_LEVEL;
+            app.game.next_level();
+            app.game.first_ready = false;
+            app.game.events.clear();
+            app.ach.unlocked = vec![true; app.ach.unlocked.len()];
+        } else if which == "boss" || which == "bossfright" {
+            app.start_game(Mode::Classic);
+            app.game.score = 241_380;
+            app.game.level = tables::FINAL_LEVEL;
+            app.game.next_level();
+            app.game.boss_hp = 2;
+            app.game.notice = None;
+            app.game.events.clear();
+            app.game.extras_given = app.game.score / tables::EXTRA_LIFE_AT;
+            app.game.lives = 3;
+            app.ach.unlocked = vec![true; app.ach.unlocked.len()];
+            app.game.phase = Phase::Playing;
+            for _ in 0..90 {
+                app.game.update(1.0 / 60.0);
+            }
+            if which == "bossfright" {
+                app.game.fright_t = 4.0;
+                for g in &mut app.game.ghosts {
+                    g.fright = true;
+                }
+            }
+        } else if which == "toast" {
+            app.start_game(Mode::Classic);
+            app.game.phase = Phase::Playing;
+            app.toasts.push((6, 1.2));
         } else if let Some(p) = which.strip_prefix("help") {
             app.screen = Screen::Help;
             app.help_tab = p.parse::<usize>().unwrap_or(0).min(menus::HELP_TABS.len() - 1);
@@ -2081,10 +2565,10 @@ async fn game_main() {
             app.sound_now = Some(1);
             app.sound_t = 2.0;
         } else if which == "entry" {
-            app.entry = Some(NameEntry { mode: 1, score: 12340, level: 5, letters: *b"NUA", cursor: 2 });
+            app.entry = Some(NameEntry { mode: scores::board(1, 0), score: 12340, level: 5, letters: *b"NUA", cursor: 2 });
             app.screen = Screen::Entry;
         } else {
-            app.scores_hl = Some((1, 1));
+            app.scores_hl = Some((scores::board(1, 0), 1));
             app.screen = Screen::Scores;
         }
     }
@@ -2298,21 +2782,23 @@ async fn game_main() {
                     let mut e = extra;
                     e.push(sound_test_check(&mut app));
                     e.push(intro_help_check(&mut app));
+                    e.push(achievements_check(&mut app));
+                    e.push(boss_check(&mut app));
                     e
                 };
                 // title QUIT: back to the title, move down four times, confirm
                 app.screen = Screen::Title;
                 app.menu = 0;
                 let down = Input { menu_down: true, ..Input::default() };
-                for _ in 0..5 {
+                for _ in 0..6 {
                     app.update(down, 1.0 / 60.0);
                 }
-                let on_quit = app.menu == 5;
+                let on_quit = app.menu == 6;
                 app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
                 let ok = on_quit && app.quit;
                 let t = app.test.as_mut().unwrap();
                 t.extra = extra;
-                t.title_quit = (ok, format!("title menu: down five times selects QUIT {}, Enter quits {}", on_quit, app.quit));
+                t.title_quit = (ok, format!("title menu: down six times selects QUIT {}, Enter quits {}", on_quit, app.quit));
                 finish_self_test(&app);
                 break;
             }

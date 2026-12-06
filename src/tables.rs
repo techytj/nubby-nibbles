@@ -126,3 +126,18 @@ pub const SHIELD_TIME: f32 = 5.0;
 pub const SHIELD_AFTER_HIT: f32 = 1.0;
 
 pub const BONUS_POINTS: [u32; 7] = [100, 200, 500, 700, 1000, 2000, 5000];
+
+/// Classic mode ends after FINAL_LEVEL: the next stage is the final boss
+/// (shown as FINAL BOSS, not a level number), then the ending. (design values, estimated)
+pub const FINAL_LEVEL: u32 = 20;
+pub const BOSS_LEVEL: u32 = FINAL_LEVEL + 1;
+/// catches (or star-trap knockouts) of the frightened boss needed to win; kept through lost lives
+pub const BOSS_HITS: u32 = 3;
+/// power-pill time on the boss stage (the level tables give 0 s this late)
+pub const BOSS_FRIGHT: f32 = 5.0;
+/// the four power pills come back this long after the last one is eaten
+pub const BOSS_PILL_RESPAWN: f32 = 6.0;
+pub const BOSS_HIT_POINTS: u32 = 3000;
+pub const BOSS_BEATEN_POINTS: u32 = 20000;
+/// speed table level the boss stage borrows (hero 100%, chasers 95%)
+pub const BOSS_SPEED_LEVEL: u32 = 16;
