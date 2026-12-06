@@ -185,20 +185,20 @@ pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>) -
 fn control_block(v: &View, top_row: f32, title: &str, edge: Color, lines: &[(&str, &str)], lit: bool) -> f32 {
     let ts = v.ts;
     let px = ts / 7.5;
-    let h = 1.9 + lines.len() as f32 * 1.12;
+    let h = 1.75 + lines.len() as f32 * 0.95;
     let p = v.row(2.5, top_row);
     panel(Rect::new(p.x, p.y, ts * 23.0, ts * h), edge, ts);
-    let tp = px * 0.85;
+    let tp = px * 0.75;
     font::glow_text(title, p.x + ts * 0.6, p.y + ts * 0.45, tp, if lit { WHITE } else { edge }, 0.8);
     if lit {
         let tw = font::text_w(title, tp);
         font::glow_text("CONNECTED", p.x + ts * 1.2 + tw, p.y + ts * 0.55, px * 0.5, MINT, 0.6);
     }
     for (i, (key, what)) in lines.iter().enumerate() {
-        let y = p.y + ts * (1.75 + i as f32 * 1.12);
-        let kp = fit(key, px * 0.66, ts * 10.3);
+        let y = p.y + ts * (1.55 + i as f32 * 0.95);
+        let kp = fit(key, px * 0.56, ts * 10.3);
         font::glow_text(key, p.x + ts * 0.6, y, kp, edge, 0.0);
-        let wp = fit(what, px * 0.66, ts * 10.8);
+        let wp = fit(what, px * 0.56, ts * 10.6);
         font::glow_text(what, p.x + ts * 11.6, y, wp, SOFT, 0.0);
     }
     top_row + h
@@ -213,7 +213,7 @@ fn controls_page(v: &View, pad: Option<crate::pad::Brand>) {
         ("M", "SOUND ON / OFF"),
         ("N", "NEW MAZE - RANDOM MODE"),
     ];
-    let touch = [("SWIPE", "MOVE NUBBY"), ("TRAP / SHIELD BUTTONS", "USE A POWER-UP"), ("TOP CORNER ICONS", "PAUSE AND SOUND")];
+    let touch = [("SWIPE", "MOVE NUBBY"), ("BUTTONS UNDER THE MAZE", "SHIELD, SOUND, PAUSE, TRAP")];
     let pad_lines = [
         ("D-PAD / LEFT STICK", "MOVE NUBBY"),
         ("A / CROSS - X, Y TOO", "SELECT, DROP A TRAP"),
@@ -235,14 +235,21 @@ fn card(v: &View, top_row: f32, h: f32, name: &str, name_col: Color, tag: &str, 
     panel(Rect::new(p.x, p.y, ts * 23.0, ts * h), name_col, ts);
     draw(vec2(p.x + ts * 2.0, p.y + ts * h / 2.0), ts * 0.85);
     let x = p.x + ts * 4.1;
-    let np = px * 0.95;
-    font::glow_text(name, x, p.y + ts * 0.45, np, name_col, 0.9);
+    let np = px * 0.82;
+    let lp = px * 0.5;
+    let step = ts * 0.68;
+    let lines = wrap(text, lp, ts * 18.2);
+    let n = lines.len().min(3);
+    // name, a small gap, then the lines; the whole block centred in the card
+    let block = np * 7.0 + ts * 0.32 + n as f32 * step - (step - lp * 7.0);
+    let y0 = p.y + (ts * h - block) / 2.0;
+    font::glow_text(name, x, y0, np, name_col, 0.9);
     if !tag.is_empty() {
-        font::glow_text(tag, x + font::text_w(name, np) + ts * 0.6, p.y + ts * 0.55, px * 0.62, with_a(SOFT, 0.85), 0.0);
+        let tp = px * 0.55;
+        font::glow_text(tag, x + font::text_w(name, np) + ts * 0.5, y0 + (np - tp) * 7.0, tp, with_a(SOFT, 0.85), 0.0);
     }
-    let lp = px * 0.56;
-    for (i, line) in wrap(text, lp, ts * 18.4).iter().take(3).enumerate() {
-        font::glow_text(line, x, p.y + ts * (1.6 + i as f32 * 0.76), lp, SOFT, 0.0);
+    for (i, line) in lines.iter().take(3).enumerate() {
+        font::glow_text(line, x, y0 + np * 7.0 + ts * 0.32 + i as f32 * step, lp, with_a(SOFT, 0.92), 0.0);
     }
 }
 

@@ -241,6 +241,13 @@
       "unit": "s"
     },
     {
+      "name": "bonus belt roam after a tunnel",
+      "group": "bonus",
+      "value": 5,
+      "estimated": true,
+      "unit": "s on the far side, then pops away"
+    },
+    {
       "name": "fright time level 1",
       "group": "timers",
       "value": 6,
@@ -621,28 +628,28 @@
     {
       "name": "achievements",
       "group": "achievements",
-      "value": 16,
+      "value": 24,
       "estimated": true,
       "unit": "count (saved on this device)"
     },
     {
       "name": "achievement BULLY HUNTER goal",
       "group": "achievements",
-      "value": 100,
+      "value": 250,
       "estimated": true,
       "unit": "chasers caught in total"
     },
     {
       "name": "achievement CHOMP CHAMP goal",
       "group": "achievements",
-      "value": 10000,
+      "value": 25000,
       "estimated": true,
       "unit": "dots eaten in total"
     },
     {
       "name": "achievement ON A ROLL goal",
       "group": "achievements",
-      "value": 3,
+      "value": 5,
       "estimated": true,
       "unit": "mazes cleared in one game"
     },
@@ -666,6 +673,83 @@
       "value": 100000,
       "estimated": true,
       "unit": "pts in one game"
+    },
+    {
+      "name": "achievement FLAWLESS goal",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "mazes in a row without losing a life"
+    },
+    {
+      "name": "achievement EXPLORER goal",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "Random mazes cleared in one game"
+    },
+    {
+      "name": "achievement BULLY BUSTER goal",
+      "group": "achievements",
+      "value": 25,
+      "estimated": true,
+      "unit": "chasers caught in one game"
+    },
+    {
+      "name": "achievement BELT COLLECTOR goal",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "star traps earned in one game"
+    },
+    {
+      "name": "achievement ONE MORE TRY goal",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "extra lives earned in one game"
+    },
+    {
+      "name": "achievement STORY TIME goal",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "story scenes watched in one game"
+    },
+    {
+      "name": "achievement IRON WILL starting lives",
+      "group": "achievements",
+      "value": 3,
+      "estimated": true,
+      "unit": "lives"
+    },
+    {
+      "name": "achievement LIGHTNING KICK time",
+      "group": "achievements",
+      "value": 60,
+      "estimated": true,
+      "unit": "s on the boss stage"
+    },
+    {
+      "name": "achievement HALL OF FAME goal",
+      "group": "achievements",
+      "value": 150000,
+      "estimated": true,
+      "unit": "pts when Story Mode is finished"
+    },
+    {
+      "name": "achievement ENDLESS DOJO goal",
+      "group": "achievements",
+      "value": 30,
+      "estimated": true,
+      "unit": "level reached"
+    },
+    {
+      "name": "achievement BELT RAINBOW goal",
+      "group": "achievements",
+      "value": 7,
+      "estimated": true,
+      "unit": "belt colours eaten in total"
     },
     {
       "name": "achievement pop-up time",

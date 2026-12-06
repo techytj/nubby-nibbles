@@ -23,8 +23,10 @@ genre. The same values are in `mechanics.json` and in `src/tables.rs`.
 Dot 10, power pellet 50, chasers 200/400/800/1600 per pellet, karate belt 100/200/500/700/1000/2000/5000
 (white, yellow, orange, green, blue, brown, black belt by level, in rank order; random from level 8). 3 lives by default
 (3, 5 or 7 can be picked in Settings), and a free life every 10,000 points (10,000, 20,000,
-30,000 and so on, no limit). A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel, wanders and
-leaves (about 10 s). (all estimated)
+30,000 and so on, no limit). A belt appears after 70 and 170 dots and shows its name (for example "GREEN BELT!") when eaten. It enters through a tunnel and wanders
+to a random spot (up to about 9 s), then takes the shortest way into a tunnel, comes out the
+other side and keeps roaming for about 5 s before popping away with a sparkle (never inside a
+tunnel). (all estimated)
 
 ## Timers
 - Fright time by level: 6,5,4,3,2,5,2,2,1,5,2,1,1,3,1,1,0,1,0 s; 5 flashes (3 if ≤1 s), 14/60 s each.
@@ -171,19 +173,29 @@ guitar, drums, bass, horns, lead guitar). There is no theme choice.
 (design from the person's request)
 
 ## Achievements
-16 achievements, saved on this device. Unlocking one during play shows a gold "ACHIEVEMENT UNLOCKED"
+24 achievements, saved on this device. Unlocking one during play shows a gold "ACHIEVEMENT UNLOCKED"
 banner with its name over the score band (so it never hides the maze) for about 3.2 s and plays
 the bonus jingle. The ACHIEVEMENTS page
-(from the title) shows every card, gold when unlocked and grey when not, a count and overall bar,
-and a progress bar on the ones that add up over many games. BACK, Esc or B returns to the title.
-- FIRST CLEAR: clear your first maze. ON A ROLL: clear 3 mazes in one game.
-- DOJO MASTER: reach level 10. FLAWLESS: clear a maze without losing a life.
-- EXPLORER: clear a Random mode maze. BULLY BUSTER: catch a scared bully.
-- CLEAN SWEEP: catch all four on one power pill. BULLY HUNTER: catch 100 bullies (across all games).
-- BELT COLLECTOR: eat both belts in one level. TRAPPER: knock out a bully with a star trap.
-- UNTOUCHABLE: block a hit with a shield. ONE MORE TRY: earn an extra life.
-- HIGH ROLLER: score 50,000 in one game. LEGEND: score 100,000 in one game.
-- CHOMP CHAMP: eat 10,000 dots in total. STORY TIME: watch a story scene.
+(from the title) has two pages, DOJO SKILLS and STORY AND SCORE (12 cards each, with a count on
+each tab); left and right or tapping a tab turns the page. Cards are gold when unlocked and grey
+when not, with a total count and bar, and a progress bar on the ones that add up over many games.
+BACK, Esc or B returns to the title.
+- DOJO SKILLS:
+  - FIRST CLEAR: clear your first maze. ON A ROLL: clear 5 mazes in one game.
+  - FLAWLESS: clear 3 mazes in a row without losing a life. EXPLORER: clear 3 Random mode mazes in one game.
+  - BULLY BUSTER: catch 25 scared bullies in one game. CLEAN SWEEP: catch all four on one power pill.
+  - BULLY HUNTER: catch 250 bullies (across all games). BELT COLLECTOR: earn 3 star traps in one game.
+  - TRAPPER: knock out a bully with a star trap. UNTOUCHABLE: block a hit with a shield.
+  - ONE MORE TRY: earn 3 extra lives in one game. CHOMP CHAMP: eat 25,000 dots in total.
+- STORY AND SCORE:
+  - DOJO MASTER: reach level 10. STORY TIME: watch 3 story scenes in one game.
+  - GRANDMASTER: beat the final boss and finish Story Mode. IRON WILL: finish Story Mode starting with 3 lives.
+  - NO SCRATCH: beat the final boss without losing a life on the boss stage.
+  - LIGHTNING KICK: beat the final boss within 60 s of the boss stage starting.
+  - HALL OF FAME: finish Story Mode with 150,000 points. SECOND WIND: choose CONTINUE after the ending and clear a maze.
+  - ENDLESS DOJO: reach level 30. BELT RAINBOW: eat a belt of all seven colours (across all games).
+  - HIGH ROLLER: score 50,000 in one game. LEGEND: score 100,000 in one game.
+- Achievements already unlocked under the older, easier goals stay unlocked.
 (design from the person's request; goals estimated)
 
 ## Settings and sound test

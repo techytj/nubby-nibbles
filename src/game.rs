@@ -109,6 +109,10 @@ pub struct Bonus {
     pub leaving: bool,
     pub moving: bool,
     pub t: f32,
+    /// time on the current leg of its wander
+    pub leg: f32,
+    /// it has been through a tunnel and come out the other side
+    pub crossed: bool,
 }
 
 /// A star trap dropped behind the hero. It destroys the first chaser that
@@ -291,6 +295,37 @@ fn advance(
         *pos += dir.v() * dist;
     }
     wrap(pos);
+}
+
+/// First step of the shortest path from `from` to `goal` inside the maze
+/// (no wrapping), or None when there is no way through.
+fn path_dir(m: &Maze, from: (i32, i32), goal: (i32, i32)) -> Option<Dir> {
+    let n = (W * maze::H) as usize;
+    let mut first: Vec<Option<Dir>> = vec![None; n];
+    let mut seen = vec![false; n];
+    let mut q = VecDeque::new();
+    seen[(from.1 * W + from.0) as usize] = true;
+    q.push_back(from);
+    while let Some((x, y)) = q.pop_front() {
+        let i = (y * W + x) as usize;
+        if (x, y) == goal {
+            return first[i];
+        }
+        for d in ORDER {
+            let (dx, dy) = d.d();
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || nx >= W || ny < 0 || ny >= maze::H || !m.open(nx, ny) {
+                continue;
+            }
+            let j = (ny * W + nx) as usize;
+            if !seen[j] {
+                seen[j] = true;
+                first[j] = if (x, y) == from { Some(d) } else { first[i] };
+                q.push_back((nx, ny));
+            }
+        }
+    }
+    None
 }
 
 fn choose_dir(m: &Maze, t: (i32, i32), dir: Dir, target: (i32, i32), random: Option<&mut Rng>) -> Dir {
@@ -1205,22 +1240,14 @@ impl Game {
     fn spawn_bonus(&mut self) {
         let kind = self.bonus_kind();
         if self.maze.tunnel_rows.is_empty() {
-            self.bonus = Some(Bonus { kind, pos: vec2(14.0, 17.5), dir: Dir::None, decided: (0, 0), target: (0, 0), leaving: false, moving: false, t: 0.0 });
+            self.bonus = Some(Bonus { kind, pos: vec2(14.0, 17.5), dir: Dir::None, decided: (0, 0), target: (0, 0), leaving: false, moving: false, t: 0.0, leg: 0.0, crossed: false });
             return;
         }
         let row = self.maze.tunnel_rows[self.rng.range(self.maze.tunnel_rows.len())];
         let left = self.rng.float() < 0.5;
         let pos = vec2(if left { -0.5 } else { W as f32 + 0.5 }, row as f32 + 0.5);
         // wander towards a random corridor tile in the middle band
-        let mut target = (13, 17);
-        for _ in 0..50 {
-            let x = 4 + self.rng.range(20) as i32;
-            let y = 5 + self.rng.range(21) as i32;
-            if self.maze.open(x, y) {
-                target = (x, y);
-                break;
-            }
-        }
+        let target = self.random_corridor();
         self.bonus = Some(Bonus {
             kind,
             pos,
@@ -1230,12 +1257,15 @@ impl Game {
             leaving: false,
             moving: true,
             t: 0.0,
+            leg: 0.0,
+            crossed: false,
         });
     }
 
     fn update_bonus(&mut self, dt: f32) {
         let Some(mut b) = self.bonus.take() else { return };
         b.t += dt;
+        b.leg += dt;
         if !b.moving {
             if b.t < BONUS_LIFETIME - 0.5 {
                 self.bonus = Some(b);
@@ -1243,27 +1273,107 @@ impl Game {
             return;
         }
         let t = tile_of(b.pos);
-        if !b.leaving && ((t.0 - b.target.0).abs() + (t.1 - b.target.1).abs() <= 1 || b.t > 9.0) {
+        let inside = b.pos.x > 0.0 && b.pos.x < W as f32;
+        let near = (t.0 - b.target.0).abs() + (t.1 - b.target.1).abs() <= 1;
+        // after coming out of a tunnel it roams a few seconds, then pops away
+        // with a sparkle (never inside a tunnel); safety limits if it gets stuck
+        let done = if b.crossed {
+            inside && ((near && b.leg > 2.0) || b.leg > BONUS_AFTER_TUNNEL)
+        } else {
+            inside && ((b.leaving && b.leg > 14.0) || b.t > 30.0)
+        };
+        if done || b.t > 40.0 {
+            self.burst(b.pos, [1.0, 0.85, 0.35], 14, 4.0);
+            return;
+        }
+        if !b.leaving && !b.crossed && (near || b.leg > 9.0) {
+            // head for a tunnel; it carries on through to the far side
             b.leaving = true;
+            b.leg = 0.0;
             let rows = &self.maze.tunnel_rows;
             let row = rows[self.rng.range(rows.len())];
             b.target = (if self.rng.float() < 0.5 { -3 } else { W + 2 }, row);
         }
-        if b.leaving && (b.pos.x < -0.6 || b.pos.x > W as f32 + 0.6) {
-            return; // gone through the tunnel
-        }
-        if b.t > 22.0 {
-            return;
-        }
         let m = &self.maze;
         let target = b.target;
+        let leaving = b.leaving;
+        let before = b.pos.x;
         advance(&mut b.pos, &mut b.dir, &mut b.decided, BASE_SPEED * BONUS_SPEED * dt, |t, d| {
             if t.0 < 0 || t.0 >= W {
                 return d;
             }
+            if leaving {
+                // the shortest way to the tunnel mouth, then straight out
+                let mouth = (if target.0 < 0 { 0 } else { W - 1 }, target.1);
+                if t == mouth {
+                    return if target.0 < 0 { Dir::Left } else { Dir::Right };
+                }
+                if let Some(step) = path_dir(m, t, mouth) {
+                    return step;
+                }
+            }
             choose_dir(m, t, d, target, None)
         });
+        wrap(&mut b.pos);
+        if (b.pos.x - before).abs() > 2.0 {
+            // came out the other side: wander back into the maze
+            b.leaving = false;
+            b.crossed = true;
+            b.leg = 0.0;
+            b.decided = (-99, -99);
+            b.target = self.random_corridor();
+        }
         self.bonus = Some(b);
+    }
+
+    /// Run one roaming belt on its own (checks and tuning): returns whether it
+    /// stayed in bounds, how many times it wrapped through a tunnel, its
+    /// lifetime, the shortest time it spent after coming out of a tunnel,
+    /// and whether it was ever removed while inside a tunnel.
+    pub fn belt_trial(&mut self) -> (bool, u32, f32, f32, bool) {
+        self.spawn_bonus();
+        let dt = 1.0 / 60.0;
+        let (mut in_bounds, mut wraps, mut life, mut after, mut removed_out) = (true, 0u32, 0.0f32, f32::MAX, false);
+        let mut wrapped_at: Option<f32> = None;
+        let mut last = self.bonus.as_ref().map(|b| b.pos.x).unwrap_or(0.0);
+        for _ in 0..(40 * 60) {
+            self.update_bonus(dt);
+            match &self.bonus {
+                Some(b) => {
+                    life = b.t;
+                    if b.pos.x < -1.01 || b.pos.x > W as f32 + 1.01 {
+                        in_bounds = false;
+                    }
+                    if (b.pos.x - last).abs() > 2.0 {
+                        wraps += 1;
+                        wrapped_at = Some(b.t);
+                    }
+                    last = b.pos.x;
+                }
+                None => {
+                    if !(last > 0.0 && last < W as f32) {
+                        removed_out = true;
+                    }
+                    if let Some(w) = wrapped_at {
+                        after = after.min(life - w);
+                    }
+                    break;
+                }
+            }
+        }
+        (in_bounds, wraps, life, after, removed_out)
+    }
+
+    /// A random open corridor tile in the middle band of the maze.
+    fn random_corridor(&mut self) -> (i32, i32) {
+        for _ in 0..50 {
+            let x = 4 + self.rng.range(20) as i32;
+            let y = 5 + self.rng.range(21) as i32;
+            if self.maze.open(x, y) {
+                return (x, y);
+            }
+        }
+        (13, 17)
     }
 
     pub fn burst(&mut self, pos: Vec2, color: [f32; 3], n: usize, speed: f32) {

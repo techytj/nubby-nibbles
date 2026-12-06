@@ -21,7 +21,7 @@ karate belts on the way from white to black.
   an all-rock soundtrack.
 - **Pick your lives** in Settings: start with 3 (the default), 5 or 7, and earn
   a free life every 10,000 points.
-- **16 achievements** to unlock, with a trophy page to track your progress.
+- **24 achievements** to unlock, including Story Mode finishing goals, on a two-page trophy screen.
 - A short **intro**, a clean title screen and a **How to Play** guide to the
   controls, characters and power-ups.
 - Plays on **keyboard**, **touch / mouse**, or an **Xbox or PlayStation

@@ -1,6 +1,6 @@
 # Builds from this source tree (packaging/build.sh arch sets NUBBY_ROOT).
 pkgname=nubby-nibbles
-pkgver=1.2.1
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Neon maze-chase arcade game starring Nubby"
 arch=('x86_64')

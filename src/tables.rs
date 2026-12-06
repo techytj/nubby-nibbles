@@ -24,6 +24,8 @@ pub const START_LIVES: u32 = 3;
 pub const LIVES_CHOICES: [u32; 3] = [3, 5, 7];
 pub const BONUS_AT: [usize; 2] = [70, 170];
 pub const BONUS_LIFETIME: f32 = 10.0;
+/// After passing through a tunnel, a belt roams this long on the far side, then pops away.
+pub const BONUS_AFTER_TUNNEL: f32 = 5.0;
 pub const FLASH_PERIOD: f32 = 14.0 / 60.0;
 pub const DOT_POINTS: u32 = 10;
 pub const POWER_POINTS: u32 = 50;

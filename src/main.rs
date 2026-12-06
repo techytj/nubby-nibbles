@@ -176,7 +176,8 @@ struct App {
     /// achievements, and unlock pop-ups waiting to show (which, time shown)
     ach: achievements::Achievements,
     toasts: Vec<(usize, f32)>,
-    awards_back: Rect,
+    awards_buttons: Vec<(Rect, usize)>,
+    awards_tab: usize,
     /// HOW TO PLAY page shown
     help_tab: usize,
     help_buttons: Vec<(Rect, usize)>,
@@ -441,7 +442,7 @@ impl App {
         self.game = Game::new(mode, self.seed, false);
         self.game.lives = tables::LIVES_CHOICES[self.lives_opt];
         self.play_lives = self.lives_opt;
-        self.ach.start_game();
+        self.ach.start_game(self.game.lives);
         self.toasts.clear();
         self.screen = Screen::Play;
         self.paused = false;
@@ -550,7 +551,8 @@ impl App {
                 self.audio.toggle_mute();
             }
         }
-        if let Some(first) = self.toasts.first_mut() {
+        let hold = self.screen == Screen::Ending && self.ending_t < story::FINALE_CARD;
+        if let Some(first) = self.toasts.first_mut().filter(|_| !hold) {
             first.1 += dt;
             if first.1 >= achievements::TOAST_TIME {
                 self.toasts.remove(0);
@@ -559,8 +561,17 @@ impl App {
         match self.screen {
             Screen::Awards => {
                 self.title_t += dt;
-                let tapped = inp.tap.map_or(false, |t| self.awards_back.contains(t));
-                if inp.pause || inp.start || tapped {
+                let n = achievements::TABS.len();
+                if inp.arrows[2] || inp.arrows[3] {
+                    self.awards_tab = (self.awards_tab + 1) % n;
+                    self.audio.select();
+                }
+                let tapped = inp.tap.and_then(|t| self.awards_buttons.iter().find(|(r, _)| r.contains(t)).map(|(_, i)| *i));
+                if let Some(i) = tapped.filter(|&i| i >= 10) {
+                    self.awards_tab = (i - 10).min(n - 1);
+                    self.audio.select();
+                }
+                if inp.pause || inp.start || tapped == Some(1) {
                     self.audio.select();
                     self.screen = Screen::Title;
                     self.title_t = 0.0;
@@ -641,6 +652,7 @@ impl App {
                     Some(3) => {
                         self.menu = 3;
                         self.audio.select();
+                        self.awards_tab = 0;
                         self.screen = Screen::Awards;
                     }
                     Some(4) => {
@@ -883,7 +895,7 @@ impl App {
                 self.help_buttons = menus::draw_help(&v, self.help_tab, t, self.pad.brand());
             }
             Screen::Awards => {
-                self.awards_back = achievements::draw_screen(&v, &self.ach, self.title_t);
+                self.awards_buttons = achievements::draw_screen(&v, &self.ach, self.awards_tab, self.title_t);
             }
             Screen::Title => {
                 render::draw_game(&v, &self.demo, 0, false);
@@ -897,6 +909,11 @@ impl App {
                 let (m, opt) = scores::split(self.board());
                 let label = format!("{} MODE - {} LIVES", if m == 0 { "STORY" } else { "RANDOM" }, tables::LIVES_CHOICES[opt]);
                 story::finale(&v, self.ending_t, self.game.score, &label);
+                if self.ending_t >= story::FINALE_CARD {
+                    if let Some(&(i, t)) = self.toasts.first() {
+                        achievements::draw_toast(&v, i, t);
+                    }
+                }
                 self.ending_btns.clear();
                 if self.ending_t > story::FINALE_CARD + story::CHOICE_DELAY {
                     let px = v.ts / 7.5;
@@ -1962,23 +1979,49 @@ fn achievements_check(app: &mut App) -> (&'static str, bool, String) {
     let saved = std::mem::replace(&mut app.ach, achievements::Achievements::new());
     let saved_game = std::mem::replace(&mut app.game, Game::new(Mode::Random, 9, false));
     let saved_screen = (app.screen, app.menu);
-    app.ach.start_game();
+    app.ach.start_game(3);
     app.toasts.clear();
-    app.game.events.push(Event::LevelClear);
-    app.handle_events();
-    let first = app.ach.unlocked[0] && app.ach.unlocked[3] && app.ach.unlocked[4];
+    let clear = |app: &mut App, n: usize| {
+        for _ in 0..n {
+            app.game.events.push(Event::LevelClear);
+        }
+        app.handle_events();
+    };
+    clear(app, 1);
     let toast = app.toasts.first().map_or(false, |t| t.0 == 0);
+    let one = app.ach.unlocked[0] && !app.ach.unlocked[3] && !app.ach.unlocked[4];
+    clear(app, 2);
+    let three = app.ach.unlocked[3] && app.ach.unlocked[4] && !app.ach.unlocked[1];
+    clear(app, 2);
+    let first = one && three && app.ach.unlocked[1];
     app.game.combo = 4;
     app.game.events.push(Event::GhostEaten);
     app.handle_events();
-    let sweep = app.ach.unlocked[5] && app.ach.unlocked[6];
+    let sweep_one = app.ach.unlocked[6] && !app.ach.unlocked[5];
+    for _ in 0..(achievements::BUSTER_CATCHES - 1) {
+        app.game.events.push(Event::GhostEaten);
+    }
+    app.handle_events();
+    let sweep = sweep_one && app.ach.unlocked[5];
     app.game.score = 52_000;
     app.handle_events();
     let roller = app.ach.unlocked[12] && !app.ach.unlocked[13];
+    // story ending: beat the boss quickly, without dying, starting with 3 lives
+    app.game.mode = Mode::Classic;
+    app.game.level = tables::BOSS_LEVEL;
+    app.handle_events();
+    app.game.time += 30.0;
+    app.game.won = true;
+    app.game.events.push(Event::Victory);
+    app.handle_events();
+    let ending = app.ach.unlocked[16] && app.ach.unlocked[17] && app.ach.unlocked[18] && app.ach.unlocked[19] && !app.ach.unlocked[20];
+    app.game.level = 30;
+    clear(app, 1);
+    let story_ok = ending && app.ach.unlocked[21] && app.ach.unlocked[22];
     let round = achievements::Achievements::from_text(&app.ach.to_text());
     let saved_ok = round.unlocked == app.ach.unlocked && round.catches == app.ach.catches;
     let mut fade = 0;
-    while !app.toasts.is_empty() && fade < 2000 {
+    while !app.toasts.is_empty() && fade < 8000 {
         app.update(Input::default(), 1.0 / 60.0);
         fade += 1;
     }
@@ -1994,7 +2037,9 @@ fn achievements_check(app: &mut App) -> (&'static str, bool, String) {
     }
     app.update(Input { arrows: [false, false, false, true], ..Input::default() }, 1.0 / 60.0);
     app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
-    let opened = app.screen == Screen::Awards;
+    let opened = app.screen == Screen::Awards && app.awards_tab == 0;
+    app.update(Input { arrows: [false, false, false, true], ..Input::default() }, 1.0 / 60.0);
+    let paged = app.awards_tab == 1 && app.screen == Screen::Awards;
     app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
     let back = app.screen == Screen::Title;
     let count = app.ach.count();
@@ -2002,13 +2047,13 @@ fn achievements_check(app: &mut App) -> (&'static str, bool, String) {
     app.game = saved_game;
     app.screen = saved_screen.0;
     app.menu = saved_screen.1;
-    let ok = lives_ok && first && toast && sweep && roller && saved_ok && toasts_clear && opened && back;
+    let ok = lives_ok && first && toast && sweep && roller && story_ok && saved_ok && toasts_clear && opened && paged && back;
     (
         "achievements",
         ok,
         format!(
-            "extra life every 10,000: none at 9,990 {}, two by 25,000 {}, third at 30,000 {}; first Random maze clear unlocks FIRST CLEAR, FLAWLESS and EXPLORER {} with a pop-up {}; a 4th catch unlocks BULLY BUSTER and CLEAN SWEEP {}; 52,000 points unlocks HIGH ROLLER but not LEGEND {}; {} of {} unlocked, saved and reloaded the same {}; pop-ups clear after showing {}; title ACHIEVEMENTS opens {} and Esc goes back {}",
-            none_yet, two, three, first, toast, sweep, roller, count, achievements::LIST.len(), saved_ok, toasts_clear, opened, back
+            "extra life every 10,000: none at 9,990 {}, two by 25,000 {}, third at 30,000 {}; 1 Random clear gives only FIRST CLEAR, 3 give FLAWLESS and EXPLORER, 5 give ON A ROLL {} with a pop-up {}; a 4-catch combo gives CLEAN SWEEP and 25 catches BULLY BUSTER {}; 52,000 points unlocks HIGH ROLLER but not LEGEND {}; beating the boss in 30s unharmed on 3 lives gives GRANDMASTER, IRON WILL, NO SCRATCH, LIGHTNING KICK but not HALL OF FAME, then a clear at level 30 gives SECOND WIND and ENDLESS DOJO {}; {} of {} unlocked, saved and reloaded the same {}; pop-ups clear after showing {}; title ACHIEVEMENTS opens {}, right turns the page {} and Esc goes back {}",
+            none_yet, two, three, first, toast, sweep, roller, story_ok, count, achievements::LIST.len(), saved_ok, toasts_clear, opened, paged, back
         ),
     )
 }
@@ -2249,14 +2294,14 @@ fn finish_self_test(app: &App) {
     tg.phase = Phase::Playing;
     tg.events.clear();
     for k in 0..2 {
-        tg.bonus = Some(game::Bonus { kind: k, pos: tg.player.pos, dir: Dir::None, decided: (0, 0), target: (0, 0), leaving: false, moving: false, t: 0.0 });
+        tg.bonus = Some(game::Bonus { kind: k, pos: tg.player.pos, dir: Dir::None, decided: (0, 0), target: (0, 0), leaving: false, moving: false, t: 0.0, leg: 0.0, crossed: false });
         tg.update(1.0 / 120.0);
     }
     let earned = tg.traps_held;
     tg.traps_held = 9;
     tg.fruit_level = 0;
     for k in 0..2 {
-        tg.bonus = Some(game::Bonus { kind: k, pos: tg.player.pos, dir: Dir::None, decided: (0, 0), target: (0, 0), leaving: false, moving: false, t: 0.0 });
+        tg.bonus = Some(game::Bonus { kind: k, pos: tg.player.pos, dir: Dir::None, decided: (0, 0), target: (0, 0), leaving: false, moving: false, t: 0.0, leg: 0.0, crossed: false });
         tg.update(1.0 / 120.0);
     }
     let capped = tg.traps_held == 9; // no extra when already above the cap
@@ -2417,7 +2462,28 @@ fn finish_self_test(app: &App) {
         (t.extra[4].0, t.extra[4].1, t.extra[4].2.clone()),
         (t.extra[5].0, t.extra[5].1, t.extra[5].2.clone()),
         { let c = controller_check(); (c.0, c.1, c.2) },
-        ("modes", s1 != s2 && c1 == c2, format!("random mode level 1->2 maze changed: {}; classic levels 1-2 share maze: {}", s1 != s2, c1 == c2)),
+        {
+            // roaming belts: each goes through a tunnel, comes out the far side and roams on
+            let (mut runs, mut wrapped, mut bounds, mut never_in_tunnel, mut min_after) = (0, 0, true, true, f32::MAX);
+            for seed in 1..=20u64 {
+                let mut g = Game::new(if seed % 2 == 0 { Mode::Random } else { Mode::Classic }, seed * 7919, false);
+                let r = g.belt_trial();
+                runs += 1;
+                wrapped += (r.1 > 0) as u32;
+                bounds &= r.0;
+                never_in_tunnel &= !r.4;
+                min_after = min_after.min(r.3);
+            }
+            let belt_ok = wrapped == runs && bounds && never_in_tunnel && min_after >= 1.5;
+            (
+                "modes",
+                s1 != s2 && c1 == c2 && belt_ok,
+                format!(
+                    "random mode level 1->2 maze changed: {}; classic levels 1-2 share maze: {}; belts through a tunnel to the far side {}/{} {}, kept in bounds {}, never removed inside a tunnel {}, shortest roam after the tunnel {:.1}s",
+                    s1 != s2, c1 == c2, wrapped, runs, belt_ok, bounds, never_in_tunnel, min_after
+                ),
+            )
+        },
     ];
     let mut json = String::from("{\"version\": 1, \"steps\": [");
     for (i, (name, pass, detail)) in steps.iter().enumerate() {
@@ -2532,6 +2598,15 @@ async fn game_main() {
         }
         return;
     }
+    if std::env::args().any(|a| a == "--belt-sim") {
+        for seed in 1..=40u64 {
+            let mut g = Game::new(if seed % 2 == 0 { Mode::Random } else { Mode::Classic }, seed * 7919, false);
+            let tunnels = g.maze.tunnel_rows.len();
+            let r = g.belt_trial();
+            println!("seed {seed} tunnels {tunnels}: bounds {} wraps {} life {:.1} after-wrap {:.1} removed-outside {}", r.0, r.1, r.2, if r.3 == f32::MAX { -1.0 } else { r.3 }, r.4);
+        }
+        return;
+    }
     if let Some(s) = arg("--dump-maze").and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
         // developer aid: print the tile map of one maze seed
         let m = maze::generate(s);
@@ -2612,7 +2687,8 @@ async fn game_main() {
         intro_t: 0.0,
         ach: if check_mode { achievements::Achievements::new() } else { load_ach() },
         toasts: Vec::new(),
-        awards_back: Rect::new(-10.0, -10.0, 0.0, 0.0),
+        awards_buttons: Vec::new(),
+        awards_tab: 0,
         help_tab: 0,
         help_buttons: Vec::new(),
         hud_drawn: false,
@@ -2639,9 +2715,12 @@ async fn game_main() {
             // --show intro2.5 shows the intro 2.5 seconds in
             app.screen = Screen::Intro;
             app.intro_t = t.parse().unwrap_or(2.6);
-        } else if which == "awards" {
+        } else if let Some(p) = which.strip_prefix("awards") {
+            // --show awards1 shows the second page
             app.screen = Screen::Awards;
-            for i in [0usize, 3, 5, 6, 11] {
+            app.awards_tab = p.parse::<usize>().unwrap_or(0).min(achievements::TABS.len() - 1);
+            app.ach.belts = 0b1011;
+            for i in [0usize, 3, 6, 11, 2, 16, 21] {
                 app.ach.unlocked[i] = true;
             }
             app.ach.catches = 37;
@@ -2652,6 +2731,7 @@ async fn game_main() {
             app.game.score = 284_650;
             app.ending_t = t.parse().unwrap_or(9.0);
             app.screen = Screen::Ending;
+            app.toasts.push((16, 1.0));
         } else if which == "bossready" {
             app.start_game(Mode::Classic);
             app.game.level = tables::FINAL_LEVEL;
