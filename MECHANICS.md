@@ -123,6 +123,19 @@ guitar, drums, bass, horns, lead guitar). There is no theme choice.
 - Shield up is a guitar slide into a ringing chord; shield block is a muted chord stab.
 (design values from the person's request; all timings estimated)
 
+## Intro, title and how to play
+- When the game opens a short intro plays (about 4.6 s, estimated): the logo lights up letter by
+  letter and Nubby dashes across eating a row of dots with the four bullies behind him. Any key,
+  tap, click or controller button skips it.
+- The title screen keeps only the logo, CLASSIC MODE, RANDOM MAZE MODE, HOW TO PLAY, HIGH SCORES,
+  SETTINGS, QUIT and the best scores, over a dimmed demo maze.
+- HOW TO PLAY has three pages: CONTROLS (keyboard, touch and mouse, Xbox or PlayStation
+  controller; marked CONNECTED when one is plugged in), CHARACTERS (Nubby, the four bullies with
+  what each one does, and how scared ones look) and POWER-UPS (dots, power pill, karate belt, star
+  trap, shield, extra life). Left and right or tapping a tab turns the page; Enter steps forward;
+  Esc, B or BACK returns to the title.
+(design from the person's request)
+
 ## Settings and sound test
 SETTINGS has STARTING LIVES (three cards, 3, 5 or 7; tap one, or use left and right; 3 every time
 the game opens and the choice applies to the next new game), SOUND ON/OFF, SOUND TEST and BACK.

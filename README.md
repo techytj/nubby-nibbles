@@ -17,6 +17,8 @@ karate belts on the way from white to black.
 - **Story scenes** between levels, a **top-10 leaderboard** for each mode, and
   an all-rock soundtrack.
 - **Pick your lives** in Settings: start with 3 (the default), 5 or 7.
+- A short **intro**, a clean title screen and a **How to Play** guide to the
+  controls, characters and power-ups.
 - Plays on **keyboard**, **touch / mouse**, or an **Xbox or PlayStation
   controller**.
 
