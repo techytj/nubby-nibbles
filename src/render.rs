@@ -1202,21 +1202,23 @@ pub fn draw_hud(v: &View, g: &Game, hi: u32, blink: bool) {
 
     // lives (reserve) bottom-left, recent bonus items bottom-right
     let reserve = g.lives.saturating_sub(if matches!(g.phase, Phase::GameOver) { 0 } else { 1 });
-    // at most four icons so the shield button has room; any more show as "+N"
-    for i in 0..reserve.min(4) {
-        let p = v.row(2.2 + i as f32 * 2.0, 35.15);
-        draw_hero(p, ts * 0.72, Dir::Left, 0.35, 1.0, 0.0);
+    // the bottom bar has three zones that never overlap: lives on the left
+    // (at most three icons, then "+N"), the button group in the middle
+    // (see bar_slot) and the recent belts on the right
+    for i in 0..reserve.min(3) {
+        let p = v.row(1.5 + i as f32 * 1.7, 35.12);
+        draw_hero(p, ts * 0.62, Dir::Left, 0.35, 1.0, 0.0);
     }
-    if reserve > 4 {
-        let p = v.row(9.4, 35.15);
+    if reserve > 3 {
+        let p = v.row(6.3, 35.12);
         let px = ts / 7.5 * 0.85;
-        font::glow_text(&format!("+{}", reserve - 4), p.x - px * 4.0, p.y - px * 3.5, px, WHITE, 0.5);
+        font::glow_text(&format!("+{}", reserve - 3), p.x, p.y - px * 3.5, px, WHITE, 0.5);
     }
-    // Random mode shows three recent fruits so the new-maze button fits
+    // Random mode shows three recent belts so its wider button group fits
     let shown = if g.mode == Mode::Random { 3 } else { 4 };
     for (i, &k) in g.history.iter().rev().take(shown).enumerate() {
-        let p = v.row(25.8 - i as f32 * 2.0, 35.15);
-        draw_bonus(p, ts * 0.62, k, g.time);
+        let p = v.row(26.5 - i as f32 * 1.7, 35.12);
+        draw_bonus(p, ts * 0.56, k, g.time);
     }
 }
 
@@ -1292,12 +1294,22 @@ fn icon_box(r: Rect) {
 /// Pause and sound buttons. In play they sit in the free gap of the bottom row
 /// (between the lives and the bonus row); on the title only the sound button
 /// shows, in the top-right corner of the playfield.
+/// The in-play button group, centred on the bottom row and evenly spaced:
+/// slot 0 shield, 1 sound, 2 pause, 3 star trap, 4 new maze (Random only).
+/// `n` is how many buttons show (4, or 5 in Random mode).
+pub fn bar_slot(v: &View, i: usize, n: usize) -> Rect {
+    let (size, gap) = (1.6, 0.35);
+    let total = n as f32 * size + (n as f32 - 1.0) * gap;
+    let x = 14.0 - total / 2.0 + i as f32 * (size + gap);
+    let p = v.row(x, 34.32);
+    Rect::new(p.x, p.y, v.ts * size, v.ts * size)
+}
+
 /// Star-trap button (play only), right of the pause button, with the number held.
-pub fn draw_trap_button(v: &View, held: u32, t: f32) -> Rect {
+pub fn draw_trap_button(v: &View, held: u32, t: f32, n: usize) -> Rect {
     let ts = v.ts;
-    let s = ts * 1.7;
-    let p = v.row(14.0, 34.27);
-    let r = Rect::new(p.x + ts * 2.15, p.y, s, s);
+    let r = bar_slot(v, 3, n);
+    let s = r.w;
     let on = held > 0;
     draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 0.25, 0.3, if on { 0.16 } else { 0.05 }));
     draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(1.0, 0.4, 0.45, if on { 0.7 } else { 0.25 }));
@@ -1310,11 +1322,10 @@ pub fn draw_trap_button(v: &View, held: u32, t: f32) -> Rect {
 /// The shield button (keyboard E / Shift, controller bumpers). Mirrors the
 /// star-trap button on the other side of the pause and sound buttons. While a
 /// shield is up, a ring round the button drains as the shield runs down.
-pub fn draw_shield_button(v: &View, held: u32, active: f32, t: f32) -> Rect {
+pub fn draw_shield_button(v: &View, held: u32, active: f32, t: f32, n: usize) -> Rect {
     let ts = v.ts;
-    let s = ts * 1.7;
-    let p = v.row(14.0, 34.27);
-    let r = Rect::new(p.x - s - ts * 2.15, p.y, s, s);
+    let r = bar_slot(v, 0, n);
+    let s = r.w;
     let on = held > 0 || active > 0.0;
     let cyan = Color::new(0.45, 0.92, 1.0, 1.0);
     draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.3, 0.8, 1.0, if on { 0.16 } else { 0.05 }));
@@ -1362,10 +1373,8 @@ pub fn draw_shield_button(v: &View, held: u32, active: f32, t: f32) -> Rect {
 /// Random mode only: a button that swaps in a freshly generated maze
 /// (keyboard N). Sits right of the star-trap button.
 pub fn draw_new_maze_button(v: &View, active: bool, t: f32) -> Rect {
-    let ts = v.ts;
-    let s = ts * 1.7;
-    let p = v.row(14.0, 34.27);
-    let r = Rect::new(p.x + ts * 4.15, p.y, s, s);
+    let r = bar_slot(v, 4, 5);
+    let s = r.w;
     let col = Color::new(0.45, 1.0, 0.85, if active { 1.0 } else { 0.35 });
     draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.3, 1.0, 0.8, if active { 0.12 } else { 0.04 }));
     draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(col.r, col.g, col.b, if active { 0.7 } else { 0.25 }));
@@ -1392,15 +1401,15 @@ pub fn draw_new_maze_button(v: &View, active: bool, t: f32) -> Rect {
     r
 }
 
-pub fn draw_buttons(v: &View, title: bool, paused: bool, muted: bool) -> (Rect, Rect) {
+pub fn draw_buttons(v: &View, title: bool, paused: bool, muted: bool, n: usize) -> (Rect, Rect) {
     let ts = v.ts;
-    let s = ts * 1.7;
-    let (pr, mr) = if title {
+    let (pr, mr, s) = if title {
+        let s = ts * 1.7;
         let p = v.row(28.0, 0.2);
-        (Rect::new(-100.0, -100.0, 0.0, 0.0), Rect::new(p.x - s - ts * 0.2, p.y, s, s))
+        (Rect::new(-100.0, -100.0, 0.0, 0.0), Rect::new(p.x - s - ts * 0.2, p.y, s, s), s)
     } else {
-        let p = v.row(14.0, 34.27);
-        (Rect::new(p.x + ts * 0.15, p.y, s, s), Rect::new(p.x - s - ts * 0.15, p.y, s, s))
+        let m = bar_slot(v, 1, n);
+        (bar_slot(v, 2, n), m, m.w)
     };
     let c = Color::new(1.0, 1.0, 1.0, 0.8);
     if !title {

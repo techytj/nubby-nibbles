@@ -66,6 +66,9 @@ enum Screen {
     Ending,
 }
 
+/// Starting column for the title menu grid (the left-hand buttons).
+const MENU_X0: f32 = 8.0;
+
 /// Initials being entered for a new leaderboard place.
 struct NameEntry {
     /// leaderboard index (mode x starting lives), see scores::board
@@ -151,6 +154,8 @@ struct App {
     set_sel: usize,
     /// starting lives choice (index into LIVES_CHOICES; 3 lives on every launch)
     lives_opt: usize,
+    /// remembered column (tile x) for up / down on the title menu grid
+    menu_x: f32,
     /// lives choice the current game started with (its leaderboard)
     play_lives: usize,
     /// seconds into the finale
@@ -387,6 +392,45 @@ impl App {
         }
     }
 
+    /// Title menu grid: rows of (item, centre x in tiles), matching draw_title.
+    const TITLE_GRID: [&'static [(usize, f32)]; 4] = [
+        &[(0, 14.0)],
+        &[(1, 14.0)],
+        &[(2, 8.375), (3, 19.625)],
+        &[(4, 6.5), (5, 14.0), (6, 21.5)],
+    ];
+
+    /// The title item reached by moving one step (dx, dy) from the current one.
+    /// Left / right move along a row (wrapping round); up / down go to the
+    /// nearest button in the next row (wrapping top to bottom), remembering the
+    /// column across the full-width rows.
+    fn title_move(&mut self, dx: i32, dy: i32) -> usize {
+        let grid = Self::TITLE_GRID;
+        let (mut row, mut col) = (0usize, 0usize);
+        for (r, items) in grid.iter().enumerate() {
+            if let Some(c) = items.iter().position(|&(i, _)| i == self.menu) {
+                row = r;
+                col = c;
+            }
+        }
+        if dx != 0 {
+            let n = grid[row].len() as i32;
+            col = (col as i32 + dx).rem_euclid(n) as usize;
+            self.menu_x = grid[row][col].1;
+            return grid[row][col].0;
+        }
+        if grid[row].len() > 1 {
+            self.menu_x = grid[row][col].1;
+        }
+        let row = (row as i32 + dy).rem_euclid(grid.len() as i32) as usize;
+        let x = self.menu_x;
+        grid[row]
+            .iter()
+            .min_by(|a, b| (a.1 - x).abs().partial_cmp(&(b.1 - x).abs()).unwrap())
+            .map(|&(i, _)| i)
+            .unwrap_or(0)
+    }
+
     /// The leaderboard the current game counts for (its mode and starting lives).
     fn board(&self) -> usize {
         scores::board(mode_idx(self.game.mode), self.play_lives)
@@ -566,12 +610,13 @@ impl App {
             }
             Screen::Title => {
                 self.title_t += dt;
-                if inp.menu_up {
-                    self.menu = (self.menu + 6) % 7;
-                    self.audio.select();
-                }
-                if inp.menu_down {
-                    self.menu = (self.menu + 1) % 7;
+                // the menu is a grid: up / down / left / right go to the nearest button that way
+                let (dx, dy) = (
+                    inp.arrows[3] as i32 - inp.arrows[2] as i32,
+                    inp.menu_down as i32 - inp.menu_up as i32,
+                );
+                if dx != 0 || dy != 0 {
+                    self.menu = self.title_move(dx, dy);
                     self.audio.select();
                 }
                 let mut chosen = None;
@@ -879,16 +924,18 @@ impl App {
                 }
             }
         }
-        let (p, m) = render::draw_buttons(&v, self.screen != Screen::Play, self.paused, self.audio.muted || !self.audio.enabled);
+        // the in-play button group: 4 buttons, 5 with Random mode's new-maze button
+        let bar_n = if self.game.mode == Mode::Random { 5 } else { 4 };
+        let (p, m) = render::draw_buttons(&v, self.screen != Screen::Play, self.paused, self.audio.muted || !self.audio.enabled, bar_n);
         self.pause_btn = p;
         self.mute_btn = m;
         self.trap_btn = if self.screen == Screen::Play && !matches!(self.game.phase, Phase::Intermission(_)) {
-            render::draw_trap_button(&v, self.game.traps_held, get_time() as f32)
+            render::draw_trap_button(&v, self.game.traps_held, get_time() as f32, bar_n)
         } else {
             Rect::new(-10.0, -10.0, 0.0, 0.0)
         };
         self.shield_btn = if self.screen == Screen::Play && !matches!(self.game.phase, Phase::Intermission(_)) {
-            render::draw_shield_button(&v, self.game.shields_held, self.game.shield_t, get_time() as f32)
+            render::draw_shield_button(&v, self.game.shields_held, self.game.shield_t, get_time() as f32, bar_n)
         } else {
             Rect::new(-10.0, -10.0, 0.0, 0.0)
         };
@@ -1101,11 +1148,13 @@ impl App {
 
     fn update_settings(&mut self, inp: &Input) {
         const ROWS: usize = 4; // starting lives, sound on/off, sound test, back
-        if inp.menu_up {
+        // up / down move between rows; on the lives row left / right pick 3, 5 or 7,
+        // and on the single-button rows left / right move between rows too
+        let side = self.set_sel != 0 && (inp.arrows[2] || inp.arrows[3]);
+        if inp.menu_up || (side && inp.arrows[2]) {
             self.set_sel = (self.set_sel + ROWS - 1) % ROWS;
             self.audio.select();
-        }
-        if inp.menu_down {
+        } else if inp.menu_down || (side && inp.arrows[3]) {
             self.set_sel = (self.set_sel + 1) % ROWS;
             self.audio.select();
         }
@@ -1684,8 +1733,9 @@ fn leaderboard_check(app: &mut App) -> (&'static str, bool, String) {
     app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
     let back = app.screen == Screen::Title;
     // title -> HIGH SCORES
+    // down three times: STORY -> RANDOM -> HOW TO PLAY -> HIGH SCORES (the grid's left column)
     app.menu = 0;
-    app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
+    app.menu_x = MENU_X0;
     app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
     app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
     app.update(Input { menu_down: true, ..Input::default() }, 1.0 / 60.0);
@@ -1935,11 +1985,14 @@ fn achievements_check(app: &mut App) -> (&'static str, bool, String) {
     let toasts_clear = app.toasts.is_empty();
     // title -> ACHIEVEMENTS and back
     app.screen = Screen::Title;
+    // down twice to HOW TO PLAY, right to ACHIEVEMENTS
     app.menu = 0;
+    app.menu_x = MENU_X0;
     let down = Input { menu_down: true, ..Input::default() };
-    for _ in 0..3 {
+    for _ in 0..2 {
         app.update(down, 1.0 / 60.0);
     }
+    app.update(Input { arrows: [false, false, false, true], ..Input::default() }, 1.0 / 60.0);
     app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
     let opened = app.screen == Screen::Awards;
     app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
@@ -1985,6 +2038,7 @@ fn intro_help_check(app: &mut App) -> (&'static str, bool, String) {
     let skipped = app.screen == Screen::Title;
     // title -> HOW TO PLAY
     app.menu = 0;
+    app.menu_x = MENU_X0;
     let down = Input { menu_down: true, ..Input::default() };
     app.update(down, step);
     app.update(down, step);
@@ -2020,12 +2074,15 @@ fn intro_help_check(app: &mut App) -> (&'static str, bool, String) {
 fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     let saved = (app.screen, app.menu);
     app.screen = Screen::Title;
+    // down three times to HIGH SCORES, right to SETTINGS
     app.menu = 0;
+    app.menu_x = MENU_X0;
     let down = Input { menu_down: true, ..Input::default() };
     let enter = Input { start: true, ..Input::default() };
-    for _ in 0..5 {
+    for _ in 0..3 {
         app.update(down, 1.0 / 60.0);
     }
+    app.update(Input { arrows: [false, false, false, true], ..Input::default() }, 1.0 / 60.0);
     app.update(enter, 1.0 / 60.0);
     let settings = app.screen == Screen::Settings;
     // starting lives: 3 by default, right steps to 5 then 7, a new game starts with that many
@@ -2045,8 +2102,14 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     app.screen = Screen::Settings;
     app.update(right, 1.0 / 60.0);
     let wrap3 = app.lives_opt == 0;
-    let lives_ok = default3 && five && seven && game7 && wrap3;
+    // below the lives row, left / right move between the rows like up / down
     app.update(down, 1.0 / 60.0);
+    let left = Input { arrows: [false, false, true, false], ..Input::default() };
+    app.update(right, 1.0 / 60.0);
+    let side_down = app.set_sel == 2 && app.lives_opt == 0;
+    app.update(left, 1.0 / 60.0);
+    let side_up = app.set_sel == 1;
+    let lives_ok = default3 && five && seven && game7 && wrap3 && side_down && side_up;
     app.update(down, 1.0 / 60.0);
     app.update(enter, 1.0 / 60.0);
     let opened = app.screen == Screen::Sounds;
@@ -2534,6 +2597,7 @@ async fn game_main() {
         sound_buttons: Vec::new(),
         set_sel: 0,
         lives_opt: 0,
+        menu_x: MENU_X0,
         play_lives: 0,
         ending_t: 0.0,
         ending_sel: 0,
@@ -2854,17 +2918,26 @@ async fn game_main() {
                 };
                 // title QUIT: back to the title, move down four times, confirm
                 app.screen = Screen::Title;
+                // the title menu is a grid: walk it in every direction, wrapping round
                 app.menu = 0;
+                app.menu_x = MENU_X0;
+                let up = Input { menu_up: true, ..Input::default() };
                 let down = Input { menu_down: true, ..Input::default() };
-                for _ in 0..6 {
-                    app.update(down, 1.0 / 60.0);
+                let left = Input { arrows: [false, false, true, false], ..Input::default() };
+                let right = Input { arrows: [false, false, false, true], ..Input::default() };
+                let mut path = Vec::new();
+                for i in [down, down, right, down, left, up, up, up, up, left] {
+                    app.update(i, 1.0 / 60.0);
+                    path.push(app.menu);
                 }
+                // RANDOM, HOW TO PLAY, ACHIEVEMENTS, QUIT, SETTINGS, HOW TO PLAY, RANDOM, STORY, (wrap) HIGH SCORES, (wrap) QUIT
+                let walked = path == vec![1, 2, 3, 6, 5, 2, 1, 0, 4, 6];
                 let on_quit = app.menu == 6;
                 app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
-                let ok = on_quit && app.quit;
+                let ok = walked && on_quit && app.quit;
                 let t = app.test.as_mut().unwrap();
                 t.extra = extra;
-                t.title_quit = (ok, format!("title menu: down six times selects QUIT {}, Enter quits {}", on_quit, app.quit));
+                t.title_quit = (ok, format!("title menu grid: down, down, right, down, left, up x4, left visits {:?} (want [1, 2, 3, 6, 5, 2, 1, 0, 4, 6]) {}; lands on QUIT {}; Enter quits {}", path, walked, on_quit, app.quit));
                 finish_self_test(&app);
                 break;
             }

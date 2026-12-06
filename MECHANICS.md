@@ -166,6 +166,8 @@ guitar, drums, bass, horns, lead guitar). There is no theme choice.
   what each one does, and how scared ones look) and POWER-UPS (dots, power pill, karate belt, star
   trap, shield, extra life). Left and right or tapping a tab turns the page; Enter steps forward;
   Esc, B or BACK returns to the title.
+- The title menu is a grid: up, down, left and right (arrow keys, W/S, d-pad or stick) move to
+  the nearest button that way, wrapping round at the edges.
 (design from the person's request)
 
 ## Achievements
@@ -194,6 +196,14 @@ level clear, game start, lose a life, story theme, shield up and shield block.
 - A playing loop stops when it is chosen again or with STOP.
 - SOUND ON/OFF mutes or unmutes.
 - BACK or Esc returns to Settings.
+- In Settings, up and down move between rows; on STARTING LIVES left and right pick 3, 5 or 7,
+  and on the other rows left and right also move between rows.
+
+## In-play button bar
+The bottom row has three zones that never overlap: the spare lives on the left (up to three
+icons, then "+N"), the buttons centred and evenly spaced in the middle (shield, sound, pause,
+star trap, and new maze in Random mode) and the recent belts on the right (4, or 3 in Random).
+(design from the person's request)
 (design from the person's request)
 
 ## Controllers
