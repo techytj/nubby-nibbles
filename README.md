@@ -37,6 +37,7 @@ Grab the file for your system from the
 | Debian / Ubuntu | `nubby-nibbles_<version>_amd64.deb` | `sudo apt install ./nubby-nibbles_*_amd64.deb` |
 | Fedora | `nubby-nibbles-<version>-1.*.x86_64.rpm` | `sudo dnf install ./nubby-nibbles-*.rpm` |
 | Arch | `nubby-nibbles-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./nubby-nibbles-*.pkg.tar.zst` |
+| Any Linux (AppImage) | `NubbyNibbles-<version>-x86_64.AppImage` | `chmod +x NubbyNibbles-*.AppImage`, then run it; nothing to install |
 | Windows 10 / 11 (installer) | `NubbyNibbles-<version>-windows-x64-setup.exe` | Run it; no administrator rights needed. Adds a Start menu shortcut and can be removed from Settings → Apps |
 | Windows 10 / 11 (portable) | `NubbyNibbles-<version>-windows-x64.zip` | Unzip it anywhere and run `NubbyNibbles.exe` |
 
@@ -89,11 +90,11 @@ cargo run --release
 
 ### Building the release packages
 
-`packaging/build-all.sh` builds all four packages in clean containers with
+`packaging/build-all.sh` builds all five packages in clean containers with
 podman (or docker) and puts them in `dist/`:
 
 ```sh
-packaging/build-all.sh            # deb, rpm, arch and windows
+packaging/build-all.sh            # deb, rpm, arch, appimage and windows
 packaging/build-all.sh windows    # just one
 ```
 

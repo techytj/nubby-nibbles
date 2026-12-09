@@ -5,10 +5,11 @@
 #   deb      ubuntu:22.04          -> works on Debian 12+ and Ubuntu 22.04+
 #   rpm      fedora:latest
 #   arch     archlinux:base-devel
+#   appimage ubuntu:22.04          -> one file that runs on almost any x86-64 Linux
 #   windows  fedora:latest         (MinGW cross build, 64-bit Windows 10/11)
 set -euo pipefail
 
-target="${1:?usage: packaging/build.sh deb|rpm|arch|windows}"
+target="${1:?usage: packaging/build.sh deb|rpm|arch|appimage|windows}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${OUT_DIR:-$root/dist}"
 app=nubby-nibbles
@@ -60,6 +61,34 @@ Description: Neon maze-chase arcade game starring Nubby
  keyboard, touch, or an Xbox / PlayStation controller.
 CTRL
   dpkg-deb --root-owner-group --build "$stage" "$out/${app}_${version}_amd64.deb"
+  ;;
+appimage)
+  # built on Ubuntu 22.04 so it needs only glibc 2.35; appimagetool runs
+  # extracted, so no FUSE is needed inside the container
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq curl ca-certificates build-essential pkg-config libasound2-dev file >/dev/null
+  if ! command -v cargo >/dev/null; then
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+    . "$HOME/.cargo/env"
+  fi
+  cargo build --release --locked
+  appdir="$(mktemp -d)/NubbyNibbles.AppDir"
+  stage_linux "$appdir"
+  cp "packaging/$app.desktop" "$appdir/$app.desktop"
+  cp "packaging/icons/$app-256.png" "$appdir/$app.png"
+  ln -sf "$app.png" "$appdir/.DirIcon"
+  cat > "$appdir/AppRun" <<'RUN'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/nubby-nibbles" "$@"
+RUN
+  chmod +x "$appdir/AppRun"
+  tool="$(mktemp -d)/appimagetool"
+  curl -sSfL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+  chmod +x "$tool"
+  rm -f "$out/NubbyNibbles-$version-x86_64.AppImage"
+  APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tool" --no-appstream "$appdir" "$out/NubbyNibbles-$version-x86_64.AppImage" >/dev/null
   ;;
 rpm)
   dnf install -y -q rust cargo alsa-lib-devel rpm-build >/dev/null

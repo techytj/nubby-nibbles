@@ -22,6 +22,8 @@ jobs:
             image: fedora:latest
           - target: arch
             image: archlinux:base-devel
+          - target: appimage
+            image: ubuntu:22.04
           - target: windows
             image: fedora:latest
     runs-on: ubuntu-latest

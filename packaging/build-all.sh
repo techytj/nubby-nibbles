@@ -4,10 +4,10 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 engine="$(command -v podman || command -v docker)"
-targets=("${@:-deb rpm arch windows}")
+targets=("${@:-deb rpm arch appimage windows}")
 for t in ${targets[@]}; do
   case "$t" in
-    deb) image=docker.io/library/ubuntu:22.04 ;;
+    deb | appimage) image=docker.io/library/ubuntu:22.04 ;;
     rpm | windows) image=registry.fedoraproject.org/fedora:latest ;;
     arch) image=docker.io/library/archlinux:base-devel ;;
     *) echo "unknown target: $t" >&2; exit 1 ;;
