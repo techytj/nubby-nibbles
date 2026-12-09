@@ -232,5 +232,13 @@ When a controller is connected, the title screen shows its button names. On Linu
 the kernel's standard gamepad events; on Windows it uses the gilrs library.
 (design from the person's request)
 
+## Screensaver during play
+A controller isn't "activity" to the desktop, so the screensaver could start
+mid-game. While a game is being played (not paused) the game holds an idle
+inhibitor: on Linux through gnome-session-inhibit (GNOME, Ubuntu, Zorin) and
+systemd-inhibit (logind; KDE), each a helper that also ends within 5 s if the
+game dies; on Windows through SetThreadExecutionState. Menus and pause release it.
+(fix for a reported issue)
+
 ## Not included yet
 Two-player alternate play, the "no upward turn" zones.

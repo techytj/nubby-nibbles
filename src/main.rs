@@ -9,6 +9,7 @@
 mod achievements;
 mod anthem;
 mod audio;
+mod awake;
 mod font;
 mod game;
 mod jukebox;
@@ -2840,6 +2841,8 @@ async fn game_main() {
     app.demo.events.clear();
 
     let mut frame: u32 = 0;
+    // keeps the screensaver away during play (a controller isn't "activity" to the desktop)
+    let mut awake = awake::Awake::new("nubby-nibbles", "Nubby Nibbles");
     loop {
         let real_dt = get_frame_time().clamp(0.0, 0.1);
         if app.test.is_some() {
@@ -3035,6 +3038,9 @@ async fn game_main() {
                 img.export_png(path);
                 break;
             }
+        }
+        if app.test.is_none() {
+            awake.set(app.screen == Screen::Play && !app.paused);
         }
         next_frame().await;
     }
