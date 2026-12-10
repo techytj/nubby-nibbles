@@ -48,9 +48,12 @@ On Linux the game appears in your app menu as **Nubby Nibbles**, or run
 The Windows builds aren't code-signed, so SmartScreen may warn you the first
 time. Choose **More info → Run anyway**.
 
-The Mac app isn't notarized by Apple, so macOS blocks it the first time you
-open it: right-click the app and choose **Open**, or go to **System Settings →
-Privacy & Security** and click **Open Anyway**. After that it opens normally.
+The Mac app isn't notarized by Apple, so the first time you open it macOS says it
+can't verify the app and offers only **Done** or **Move to Trash**. Click **Done**,
+then go to **System Settings → Privacy & Security**, scroll down to the line saying
+Nubby Nibbles was blocked, click **Open Anyway** and confirm with your password or
+Touch ID. You only need to do this once; after that it opens normally. (Drag it
+into Applications first rather than running it from the disk image.)
 
 Keep the whole `NubbyNibbles` folder together. Its `mesa` folder holds a
 software graphics renderer the game switches to by itself on PCs whose
