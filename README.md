@@ -40,12 +40,17 @@ Grab the file for your system from the
 | Any Linux (AppImage) | `NubbyNibbles-<version>-x86_64.AppImage` | `chmod +x NubbyNibbles-*.AppImage`, then run it; nothing to install |
 | Windows 10 / 11 (installer) | `NubbyNibbles-<version>-windows-x64-setup.exe` | Run it; no administrator rights needed. Adds a Start menu shortcut and can be removed from Settings → Apps |
 | Windows 10 / 11 (portable) | `NubbyNibbles-<version>-windows-x64.zip` | Unzip it anywhere and run `NubbyNibbles.exe` |
+| Mac (macOS 11 or newer, Apple Silicon or Intel) | `NubbyNibbles-<version>-macOS.dmg` | Open it and drag **Nubby Nibbles** onto Applications |
 
 On Linux the game appears in your app menu as **Nubby Nibbles**, or run
 `nubby-nibbles` from a terminal.
 
 The Windows builds aren't code-signed, so SmartScreen may warn you the first
 time. Choose **More info → Run anyway**.
+
+The Mac app isn't notarized by Apple, so macOS blocks it the first time you
+open it: right-click the app and choose **Open**, or go to **System Settings →
+Privacy & Security** and click **Open Anyway**. After that it opens normally.
 
 Keep the whole `NubbyNibbles` folder together. Its `mesa` folder holds a
 software graphics renderer the game switches to by itself on PCs whose
@@ -104,7 +109,8 @@ attaches the packages to a release.
 ## Where your scores live
 
 High scores, leaderboards and settings are saved in
-`~/.local/share/neon-chomp/` on Linux and `%APPDATA%\neon-chomp\` on Windows.
+`~/.local/share/neon-chomp/` on Linux, `~/Library/Application Support/neon-chomp/`
+on a Mac and `%APPDATA%\neon-chomp\` on Windows.
 
 ## Licence
 

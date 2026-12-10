@@ -1,7 +1,8 @@
 name: Build packages
 
-# Runs on every v* tag (and by hand). Each package is built in a clean
-# container with packaging/build.sh; tagged builds are attached to a release.
+# Runs on every v* tag (and by hand). Each Linux/Windows package is built in a
+# clean container with packaging/build.sh, the Mac .dmg on a macOS runner;
+# tagged builds are attached to a release.
 on:
   push:
     tags: ["v*"]
@@ -36,9 +37,23 @@ jobs:
           name: nubby-nibbles-${{ matrix.target }}
           path: dist/*
 
+  # Mac: a Universal .dmg. GitHub's Apple Silicon runners often never start
+  # (capacity), so this uses the Intel one, which builds for both chips.
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash packaging/build.sh mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nubby-nibbles-mac
+          path: dist/*
+
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build, mac]
+    # publish even if the Mac build fails, so the other systems aren't held up
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/') && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

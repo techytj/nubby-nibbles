@@ -34,9 +34,10 @@ pub struct Boards {
 }
 
 fn file_path() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))?;
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).or_else(|| {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+        Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".local/share") })
+    })?;
     Some(base.join("neon-chomp").join("leaderboard.txt"))
 }
 

@@ -4,7 +4,7 @@
 //! - Linux: reads the kernel's gamepad events straight from /dev/input, so no
 //!   extra libraries are needed. The kernel drivers (xpad, hid-playstation,
 //!   hid-sony, hid-microsoft) already report the standard button codes.
-//! - Windows: uses the gilrs library (Xbox pads through XInput / Windows
+//! - Windows and macOS: use the gilrs library (on Windows, Xbox pads through XInput / Windows
 //!   Gaming Input, PlayStation pads through raw game controller support).
 
 /// One frame of controller input. Directions combine the d-pad and left stick.
@@ -315,9 +315,9 @@ mod linux {
 }
 
 // ---------------------------------------------------------------------------
-// Windows: gilrs
+// Windows and macOS: gilrs
 // ---------------------------------------------------------------------------
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod win {
     use super::PadState;
     use gilrs::{Axis, Button, Gilrs};
@@ -366,7 +366,7 @@ mod win {
 // ---------------------------------------------------------------------------
 // anything else: no controllers
 // ---------------------------------------------------------------------------
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod other {
     use super::PadState;
     pub struct Backend;
@@ -385,7 +385,7 @@ mod other {
 
 #[cfg(target_os = "linux")]
 use linux::Backend;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 use other::Backend;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use win::Backend;

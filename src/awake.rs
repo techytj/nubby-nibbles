@@ -7,6 +7,7 @@
 //   (logind, honoured by KDE Plasma and others). Each runs as a helper process
 //   that also exits by itself if the game goes away, so nothing is left behind.
 // - Windows: SetThreadExecutionState keeps the display on.
+// - macOS: a `caffeinate -d -i -w <pid>` helper, which also ends with the game.
 // `set(false)` (pause, menus) hands control back to the normal idle timers.
 
 pub struct Awake {
@@ -16,7 +17,7 @@ pub struct Awake {
     app_id: &'static str,
     #[allow(dead_code)]
     name: &'static str,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     helpers: Vec<std::process::Child>,
 }
 
@@ -26,7 +27,7 @@ impl Awake {
             on: false,
             app_id,
             name,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             helpers: Vec::new(),
         }
     }
@@ -61,7 +62,16 @@ impl Awake {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "macos")]
+    fn hold(&mut self) {
+        use std::process::{Command, Stdio};
+        let pid = std::process::id().to_string();
+        if let Ok(child) = Command::new("caffeinate").args(["-d", "-i", "-w", &pid]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            self.helpers.push(child);
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn release(&mut self) {
         for mut c in self.helpers.drain(..) {
             let _ = c.kill();
@@ -85,10 +95,10 @@ impl Awake {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn hold(&mut self) {}
 
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn release(&mut self) {}
 }
 

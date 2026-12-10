@@ -7,9 +7,10 @@
 #   arch     archlinux:base-devel
 #   appimage ubuntu:22.04          -> one file that runs on almost any x86-64 Linux
 #   windows  fedora:latest         (MinGW cross build, 64-bit Windows 10/11)
+#   mac      a Mac (GitHub's macOS runner) -> Universal .dmg (Apple Silicon + Intel), ad-hoc signed
 set -euo pipefail
 
-target="${1:?usage: packaging/build.sh deb|rpm|arch|appimage|windows}"
+target="${1:?usage: packaging/build.sh deb|rpm|arch|appimage|windows|mac}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${OUT_DIR:-$root/dist}"
 app=nubby-nibbles
@@ -139,6 +140,39 @@ windows)
   rm -f "$out/NubbyNibbles-$version-windows-x64-setup.exe"
   makensis -V2 -DVERSION="$version" -DSRC="$pkg" -DART="$root/packaging" \
     -DOUTFILE="$out/NubbyNibbles-$version-windows-x64-setup.exe" packaging/windows/installer.nsi
+  ;;
+mac)
+  # Universal app: build both chips and join them with lipo
+  export MACOSX_DEPLOYMENT_TARGET=11.0
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+  cargo build --release --locked --target aarch64-apple-darwin
+  cargo build --release --locked --target x86_64-apple-darwin
+  mac="$(mktemp -d)"
+  bundle="$mac/Nubby Nibbles.app"
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  lipo -create -output "$bundle/Contents/MacOS/neon-chomp" \
+    "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/neon-chomp" "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/neon-chomp"
+  sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$bundle/Contents/Info.plist"
+  cp LICENSE "$bundle/Contents/Resources/"
+  iconset="$mac/NubbyNibbles.iconset"
+  mkdir -p "$iconset"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "packaging/icons/$app.png" --out "$iconset/icon_${s}x${s}.png" >/dev/null
+    d=$((s * 2))
+    [ $d -le 512 ] && sips -z $d $d "packaging/icons/$app.png" --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/NubbyNibbles.icns"
+  # ad-hoc signature (Apple Silicon will not run an unsigned binary); not notarized
+  codesign --force --deep --sign - "$bundle"
+  codesign --verify --deep "$bundle"
+  lipo -info "$bundle/Contents/MacOS/neon-chomp"
+  # disk image: the app plus a shortcut to Applications to drag it onto
+  dmg="$mac/dmg"
+  mkdir -p "$dmg"
+  cp -R "$bundle" "$dmg/"
+  ln -s /Applications "$dmg/Applications"
+  rm -f "$out/NubbyNibbles-$version-macOS.dmg"
+  hdiutil create -volname "Nubby Nibbles" -srcfolder "$dmg" -format UDZO -fs HFS+ "$out/NubbyNibbles-$version-macOS.dmg" >/dev/null
   ;;
 *)
   echo "unknown target: $target" >&2
