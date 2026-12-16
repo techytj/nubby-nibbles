@@ -33,12 +33,23 @@ pub struct Boards {
     path: Option<std::path::PathBuf>,
 }
 
+/// The folder the game saves into: %APPDATA%\\neon-chomp, ~/Library/Application
+/// Support/neon-chomp, ~/.local/share/neon-chomp, or the app's files on Android.
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::files_dir();
+    #[allow(unreachable_code)]
+    {
+        let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).or_else(|| {
+            let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+            Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".local/share") })
+        })?;
+        Some(base.join("neon-chomp"))
+    }
+}
+
 fn file_path() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).or_else(|| {
-        let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
-        Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".local/share") })
-    })?;
-    Some(base.join("neon-chomp").join("leaderboard.txt"))
+    Some(data_dir()?.join("leaderboard.txt"))
 }
 
 impl Boards {

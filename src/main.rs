@@ -16,6 +16,10 @@ mod jukebox;
 mod maze;
 mod menus;
 mod pad;
+mod perf;
+mod update;
+#[cfg(target_os = "android")]
+mod android;
 mod render;
 mod scores;
 mod story;
@@ -28,6 +32,12 @@ use game::{Dir, Event, GState, Game, Mode, Phase};
 use macroquad::prelude::*;
 use render::View;
 
+/// Running on a software renderer (the Windows download's bundled Mesa, or Mesa
+/// asked for by hand)? Smoothing edges with 4x MSAA costs those far too much.
+fn software_gl() -> bool {
+    ["NUBBY_SOFTWARE_GL", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER"].iter().any(|k| std::env::var_os(k).is_some())
+}
+
 fn conf() -> Conf {
     Conf {
         window_title: "Nubby Nibbles".to_string(),
@@ -35,7 +45,11 @@ fn conf() -> Conf {
         window_height: 820,
         high_dpi: true,
         window_resizable: true,
-        sample_count: 4,
+        // (MSAA is not offered on Android TV boxes)
+        sample_count: if cfg!(target_os = "android") || software_gl() { 1 } else { 4 },
+        fullscreen: cfg!(target_os = "android"),
+        // --bench: no vsync, so frame times show the real headroom
+        platform: macroquad::miniquad::conf::Platform { swap_interval: perf::bench_secs().map(|_| 0), ..Default::default() },
         icon: Some(macroquad::miniquad::conf::Icon {
             small: *include_bytes!("../assets/icon_16.rgba"),
             medium: *include_bytes!("../assets/icon_32.rgba"),
@@ -185,14 +199,36 @@ struct App {
     hud_drawn: bool,
     /// attached Xbox / PlayStation controllers
     pad: pad::Pads,
+    /// Settings > Updates: checks GitHub only when the player asks
+    updater: update::Updater,
+    /// the update card is open over Settings
+    upd_open: bool,
+    /// highlighted button on the update card, and how many it had
+    upd_sel: usize,
+    upd_btns: usize,
+    /// the FPS counter (Settings or Ctrl+Shift+F)
+    show_fps: bool,
 }
 
 fn hiscore_path() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).or_else(|| {
-        let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
-        Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".local/share") })
-    })?;
-    Some(base.join("neon-chomp").join("hiscore.txt"))
+    Some(scores::data_dir()?.join("hiscore.txt"))
+}
+
+/// The FPS counter's on/off, kept between runs (settings.txt: show_fps=1).
+fn load_show_fps() -> bool {
+    hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).is_some_and(|t| t.lines().any(|l| l.trim() == "show_fps=1"))
+}
+
+fn save_show_fps(on: bool) {
+    if NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(p) = hiscore_path().map(|p| p.with_file_name("settings.txt")) {
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, format!("show_fps={}\n", on as u8));
+    }
 }
 
 fn ach_path() -> Option<std::path::PathBuf> {
@@ -372,6 +408,11 @@ impl App {
         // game controllers
         self.pad.poll();
         apply_pad(&mut inp, self.screen, self.paused, &self.pad.now, &self.pad.prev);
+        // Android TV: the remote's Back key works like Esc
+        #[cfg(target_os = "android")]
+        if pad::take_back() {
+            inp.pause = true;
+        }
         inp
     }
 
@@ -1166,15 +1207,22 @@ impl App {
     }
 
     fn update_settings(&mut self, inp: &Input) {
-        const ROWS: usize = 4; // starting lives, sound on/off, sound test, back
+        if self.upd_open {
+            self.update_card_input(inp);
+            return;
+        }
+        // rows top to bottom: starting lives, sound on/off, sound test, FPS counter,
+        // updates, back (ids as used by the tap targets)
+        const ORDER: [usize; 6] = [0, 1, 2, 4, 5, 3];
+        let at = ORDER.iter().position(|&i| i == self.set_sel).unwrap_or(0);
         // up / down move between rows; on the lives row left / right pick 3, 5 or 7,
         // and on the single-button rows left / right move between rows too
         let side = self.set_sel != 0 && (inp.arrows[2] || inp.arrows[3]);
         if inp.menu_up || (side && inp.arrows[2]) {
-            self.set_sel = (self.set_sel + ROWS - 1) % ROWS;
+            self.set_sel = ORDER[(at + ORDER.len() - 1) % ORDER.len()];
             self.audio.select();
         } else if inp.menu_down || (side && inp.arrows[3]) {
-            self.set_sel = (self.set_sel + 1) % ROWS;
+            self.set_sel = ORDER[(at + 1) % ORDER.len()];
             self.audio.select();
         }
         if self.set_sel == 0 && inp.arrows[2] {
@@ -1214,7 +1262,199 @@ impl App {
                 self.screen = Screen::Title;
                 self.title_t = 0.0;
             }
+            Some(4) => {
+                self.set_sel = 4;
+                self.show_fps = !self.show_fps;
+                save_show_fps(self.show_fps);
+                self.audio.select();
+            }
+            Some(5) => {
+                self.set_sel = 5;
+                self.upd_open = true;
+                self.upd_sel = usize::MAX;
+                self.audio.select();
+                // opening the card checks straight away (unless something is already running)
+                if !self.updater.busy() {
+                    self.updater.check();
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// The update card's buttons for the phase it's in: (id, label, the main choice).
+    fn update_buttons(&self) -> Vec<(usize, &'static str, bool)> {
+        use update::Phase;
+        match self.updater.phase() {
+            Phase::Idle | Phase::Checking | Phase::Latest => vec![(30, "CLOSE", true)],
+            Phase::Found { size, .. } => {
+                if self.updater.kind.can_install() && size.is_some() {
+                    vec![(30, "LATER", false), (31, "UPDATE NOW", true)]
+                } else {
+                    vec![(30, "LATER", false), (32, "DOWNLOAD PAGE", true)]
+                }
+            }
+            Phase::Downloading { .. } => vec![(33, "CANCEL", true)],
+            Phase::Installing { .. } | Phase::Restarting => vec![],
+            Phase::Failed { .. } => {
+                if cfg!(target_os = "android") {
+                    vec![(30, "CLOSE", false), (34, "TRY AGAIN", true)]
+                } else {
+                    vec![(30, "CLOSE", false), (32, "WEB PAGE", false), (34, "TRY AGAIN", true)]
+                }
+            }
+        }
+    }
+
+    fn update_card_input(&mut self, inp: &Input) {
+        let btns = self.update_buttons();
+        if btns.is_empty() {
+            return;
+        }
+        // the highlight starts on the main choice each time the buttons change
+        if self.upd_sel >= btns.len() || self.upd_btns != btns.len() {
+            self.upd_sel = btns.iter().position(|b| b.2).unwrap_or(0);
+            self.upd_btns = btns.len();
+        }
+        if inp.arrows[2] || inp.menu_up {
+            self.upd_sel = (self.upd_sel + btns.len() - 1) % btns.len();
+            self.audio.select();
+        } else if inp.arrows[3] || inp.menu_down {
+            self.upd_sel = (self.upd_sel + 1) % btns.len();
+            self.audio.select();
+        }
+        let mut act = if inp.start { Some(btns[self.upd_sel].0) } else { None };
+        if inp.pause {
+            act = Some(if btns.iter().any(|b| b.0 == 33) { 33 } else { 30 });
+        }
+        if let Some(t) = inp.tap {
+            if let Some((_, i)) = self.settings_buttons.iter().find(|(r, i)| *i >= 30 && r.contains(t)) {
+                act = Some(*i);
+            }
+        }
+        match act {
+            Some(30) => {
+                self.updater.cancel();
+                self.updater.dismiss();
+                self.upd_open = false;
+                self.audio.select();
+            }
+            Some(31) => self.updater.install(),
+            Some(32) => update::open_page(&update::release_page()),
+            Some(33) => self.updater.cancel(),
+            Some(34) => self.updater.check(),
+            _ => {}
+        }
+    }
+
+    fn draw_update_card(&mut self, v: &View) {
+        use update::Phase;
+        let ts = v.ts;
+        let px = ts / 7.5;
+        let gold = Color::new(1.0, 0.82, 0.22, 1.0);
+        let mint = Color::new(0.45, 1.0, 0.82, 1.0);
+        let dim = Color::new(0.75, 0.8, 1.0, 0.9);
+        let edge = Color::new(0.55, 0.7, 1.0, 1.0);
+        let tl = v.row(1.5, 5.5);
+        let card = Rect::new(tl.x, tl.y, ts * 25.0, ts * 19.0);
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.02, 0.55));
+        draw_rectangle(card.x, card.y, card.w, card.h, Color::new(0.03, 0.03, 0.09, 0.97));
+        for q in 0..3 {
+            let g = q as f32 * ts * 0.12;
+            draw_rectangle_lines(card.x - g, card.y - g, card.w + 2.0 * g, card.h + 2.0 * g, ts * 0.1, Color::new(edge.r, edge.g, edge.b, 0.55 - q as f32 * 0.17));
+        }
+        let cx = card.x + card.w / 2.0;
+        let line = |row: f32| card.y + row * ts;
+        font::centered("UPDATES", cx, line(1.0), px * 1.8, gold, 1.2);
+        font::centered(&format!("YOU HAVE VERSION {}", update::CURRENT), cx, line(3.3), px * 0.9, WHITE, 0.0);
+        let wrap = |t: &str, size: f32| -> Vec<String> {
+            let mut out: Vec<String> = vec![];
+            let mut cur = String::new();
+            for w in t.split_whitespace() {
+                let next = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+                if font::text_w(&next, size) > card.w - ts * 2.0 && !cur.is_empty() {
+                    out.push(std::mem::replace(&mut cur, w.to_string()));
+                } else {
+                    cur = next;
+                }
+            }
+            if !cur.is_empty() {
+                out.push(cur);
+            }
+            out
+        };
+        let mut y = line(5.0);
+        for l in wrap(&self.updater.kind.how().to_uppercase(), px * 0.62) {
+            font::centered(&l, cx, y, px * 0.62, dim, 0.0);
+            y += ts * 0.8;
+        }
+        let blink = (get_time() * 4.0).sin() > -0.2;
+        let mb = |b: u64| format!("{:.1} MB", b as f64 / 1_048_576.0);
+        let body = line(8.0);
+        match self.updater.phase() {
+            Phase::Idle | Phase::Checking => {
+                if blink {
+                    font::centered("CHECKING FOR UPDATES...", cx, body + ts * 1.5, px * 1.1, gold, 0.8);
+                }
+            }
+            Phase::Latest => font::centered("YOU HAVE THE NEWEST VERSION", cx, body + ts * 1.5, px * 1.0, mint, 0.8),
+            Phase::Found { version, notes, size } => {
+                font::centered(&format!("VERSION {version} IS READY"), cx, body, px * 1.3, mint, 1.0);
+                let mut ny = body + ts * 1.9;
+                for n in notes.iter().take(4) {
+                    for l in wrap(&n.to_uppercase(), px * 0.7).into_iter().take(1) {
+                        font::centered(&format!("+ {l}"), cx, ny, px * 0.7, WHITE, 0.0);
+                    }
+                    ny += ts * 1.05;
+                }
+                if let Some(sz) = size.filter(|_| self.updater.kind.can_install()) {
+                    font::centered(&format!("DOWNLOAD {}", mb(sz)), cx, line(14.0), px * 0.65, dim, 0.0);
+                }
+            }
+            Phase::Downloading { version, got, total } => {
+                font::centered(&format!("DOWNLOADING {version}"), cx, body, px * 1.1, gold, 0.8);
+                let f = if total > 0 { got as f32 / total as f32 } else { 0.0 };
+                let bar = Rect::new(card.x + ts * 2.0, body + ts * 2.2, card.w - ts * 4.0, ts * 1.2);
+                draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.1, 0.1, 0.2, 1.0));
+                draw_rectangle(bar.x, bar.y, bar.w * f, bar.h, mint);
+                draw_rectangle_lines(bar.x, bar.y, bar.w, bar.h, ts * 0.08, edge);
+                let t = if total > 0 { format!("{:.0}%  {} OF {}", f * 100.0, mb(got), mb(total)) } else { mb(got) };
+                font::centered(&t, cx, bar.y + ts * 2.2, px * 0.8, WHITE, 0.0);
+            }
+            Phase::Installing { version, note } => {
+                font::centered(&format!("INSTALLING {version}"), cx, body, px * 1.1, gold, 0.8);
+                if blink {
+                    font::centered(&note.to_uppercase().replace('…', "..."), cx, body + ts * 2.2, px * 0.8, WHITE, 0.0);
+                }
+            }
+            Phase::Restarting => font::centered("RESTARTING...", cx, body + ts * 1.5, px * 1.3, mint, 1.0),
+            Phase::Failed { msg } => {
+                font::centered("UPDATE FAILED", cx, body, px * 1.3, Color::new(1.0, 0.45, 0.45, 1.0), 1.0);
+                let mut ny = body + ts * 2.0;
+                for l in wrap(&msg.to_uppercase(), px * 0.72) {
+                    font::centered(&l, cx, ny, px * 0.72, WHITE, 0.0);
+                    ny += ts * 0.95;
+                }
+            }
+        }
+        // the buttons along the foot
+        let btns = self.update_buttons();
+        if self.upd_sel >= btns.len() || self.upd_btns != btns.len() {
+            self.upd_sel = btns.iter().position(|b| b.2).unwrap_or(0);
+            self.upd_btns = btns.len();
+        }
+        let n = btns.len() as f32;
+        let gap = ts * 0.6;
+        let bw = ((card.w - ts * 2.0 - (n - 1.0) * gap) / n.max(1.0)).min(ts * 10.0);
+        let mut x = cx - (n * bw + (n - 1.0) * gap) / 2.0;
+        let by = card.y + card.h - ts * 3.4;
+        for (k, (id, label, main)) in btns.iter().enumerate() {
+            let r = Rect::new(x, by, bw, ts * 2.4);
+            // (labels shrink to fit their button)
+            let fit = (r.w * 0.82 / font::text_w(label, px * 1.2).max(1.0)).min(1.0);
+            self.panel_button(r, label, if *main { mint } else { dim }, k == self.upd_sel, px * fit);
+            self.settings_buttons.push((r, *id));
+            x += bw + gap;
         }
     }
 
@@ -1265,18 +1505,33 @@ impl App {
 
         // sound on/off, sound test, back
         let snd = if self.audio.muted { "SOUND: OFF" } else { "SOUND: ON" };
-        let rows = [(snd, 1usize, gold, 12.4), ("SOUND TEST", 2, mint, 15.7), ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 21.6)];
-        for (label, id, edge, row) in rows {
-            let top = v.row(if id == 3 { 9.0 } else { 3.0 }, row);
-            let w = if id == 3 { 10.0 } else { 22.0 };
+        let fps = if self.show_fps { "FPS: ON" } else { "FPS: OFF" };
+        let upd = match &self.updater.newer {
+            Some(_) => "UPDATE READY",
+            None => "UPDATES",
+        };
+        let blue = Color::new(0.55, 0.7, 1.0, 1.0);
+        // (label, id, edge colour, x and width in tiles, row)
+        let rows = [
+            (snd, 1usize, gold, 3.0, 22.0, 12.4),
+            ("SOUND TEST", 2, mint, 3.0, 22.0, 15.4),
+            (fps, 4, blue, 3.0, 10.6, 19.2),
+            (upd, 5, if self.updater.newer.is_some() { mint } else { blue }, 14.4, 10.6, 19.2),
+            ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 9.0, 10.0, 22.6),
+        ];
+        for (label, id, edge, x, w, row) in rows {
+            let top = v.row(x, row);
             let r = Rect::new(top.x, top.y, ts * w, ts * 2.5);
-            self.panel_button(r, label, edge, self.set_sel == id, px);
+            self.panel_button(r, label, edge, self.set_sel == id && !self.upd_open, px);
             self.settings_buttons.push((r, id));
         }
-        let c = v.row(14.0, 18.8);
-        font::centered("HEAR EVERY SOUND IN THE GAME", c.x, c.y, px * 0.7, dim, 0.0);
-        let hp = v.row(14.0, 26.5);
+        let c = v.row(14.0, 18.2);
+        font::centered(&format!("HEAR EVERY SOUND IN THE GAME  -  VERSION {}", update::CURRENT), c.x, c.y, px * 0.6, dim, 0.0);
+        let hp = v.row(14.0, 27.2);
         render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
+        if self.upd_open {
+            self.draw_update_card(v);
+        }
     }
 
     fn open_sounds(&mut self) {
@@ -2498,12 +2753,28 @@ fn finish_self_test(app: &App) {
     let _ = std::fs::write(&t.path, json);
 }
 
+/// Android: miniquad's activity calls this when the app starts.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn quad_main() {
+    main();
+}
+
 fn main() {
+    // --update [check|install]: the updater without a window (testing)
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--update") {
+        let install = args.get(i + 1).is_some_and(|a| a == "install");
+        std::process::exit(update::headless(install));
+    }
     // Windows: fall back to the bundled software renderer if the PC's
     // graphics driver can't open the game window (see winstart.rs)
     #[cfg(windows)]
     winstart::prepare();
-    macroquad::Window::from_config(conf(), game_main());
+    // (more room in one draw call than macroquad's default: the dots and particles go
+    // out in big batches, and a full buffer costs an extra draw call)
+    let c = macroquad::conf::Conf { miniquad_conf: conf(), draw_call_vertex_capacity: 10000, draw_call_index_capacity: 15000, ..Default::default() };
+    macroquad::Window::from_config(c, game_main());
 }
 
 async fn game_main() {
@@ -2673,6 +2944,11 @@ async fn game_main() {
         sound_t: 0.0,
         sound_buttons: Vec::new(),
         set_sel: 0,
+        updater: update::Updater::new(),
+        upd_open: false,
+        upd_sel: 0,
+        upd_btns: 0,
+        show_fps: load_show_fps() && !check_mode,
         lives_opt: 0,
         menu_x: MENU_X0,
         play_lives: 0,
@@ -2841,11 +3117,57 @@ async fn game_main() {
     }
     app.demo.events.clear();
 
+    // screenshots: Settings, optionally with the update card in a given state
+    if let Ok(w) = std::env::var("NUBBY_UPDATE_PREVIEW") {
+        use update::Phase;
+        app.screen = Screen::Settings;
+        let v = "1.5.0".to_string();
+        let p = match w.as_str() {
+            "found" => Some(Phase::Found { version: v, notes: vec!["Settings > Updates".into(), "Faster frames".into(), "Android TV version".into()], size: Some(9_400_000) }),
+            "downloading" => Some(Phase::Downloading { version: v, got: 5_200_000, total: 9_400_000 }),
+            "failed" => Some(Phase::Failed { msg: "Couldn't reach GitHub. Check your internet connection and try again.".into() }),
+            _ => None,
+        };
+        if let Some(p) = p {
+            app.upd_open = true;
+            app.updater.preview(p);
+        }
+    }
     let mut frame: u32 = 0;
     // keeps the screensaver away during play (a controller isn't "activity" to the desktop)
     let mut awake = awake::Awake::new("nubby-nibbles", "Nubby Nibbles");
+    let mut meter = perf::FpsMeter::new();
+    let mut bench = perf::bench_secs().map(perf::Bench::new);
+    let mut bench_part = usize::MAX;
     loop {
         let real_dt = get_frame_time().clamp(0.0, 0.1);
+        meter.tick(get_frame_time());
+        if frame % 300 == 299 {
+            perf::log(&meter.label());
+        }
+        if perf::toggle_pressed() {
+            app.show_fps = !app.show_fps;
+            save_show_fps(app.show_fps);
+        }
+        // installed: close so the new version can start
+        if app.updater.poll() == update::Phase::Restarting {
+            break;
+        }
+        if let Some(b) = bench.as_mut() {
+            b.begin();
+            // a third of the run each: the title (demo game), Story, Random
+            let part = (((b.elapsed() / b.secs) * 3.0) as usize).min(2);
+            if part != bench_part || (part > 0 && app.screen != Screen::Play) {
+                if part != bench_part {
+                    b.scene(["title", "story", "random"][part]);
+                }
+                bench_part = part;
+                if part > 0 {
+                    app.start_game(if part == 1 { Mode::Classic } else { Mode::Random });
+                    app.screen = Screen::Play;
+                }
+            }
+        }
         if app.test.is_some() {
             // scripted player: fixed time steps, input injected like key presses
             let dt = 1.0 / 60.0;
@@ -3026,6 +3348,18 @@ async fn game_main() {
                 break;
             }
         }
+        if app.show_fps {
+            let t = meter.label().replace('·', "-");
+            let px = (screen_height() / 400.0).max(1.5);
+            let w = font::text_w(&t, px) + px * 8.0;
+            draw_rectangle(px * 3.0, px * 3.0, w, px * 12.0, Color::new(0.02, 0.02, 0.06, 0.82));
+            font::text(&t, px * 7.0, px * 5.5, px, Color::new(0.55, 1.0, 0.85, 1.0));
+        }
+        if let Some(b) = bench.as_mut() {
+            if b.end() {
+                break;
+            }
+        }
         if app.quit && app.test.is_none() {
             break;
         }
@@ -3045,4 +3379,7 @@ async fn game_main() {
         }
         next_frame().await;
     }
+    // Android: close the activity too, back to the TV's home screen
+    #[cfg(target_os = "android")]
+    android::finish_app();
 }

@@ -1,6 +1,6 @@
 [package]
 name = "neon-chomp"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 description = "Nubby Nibbles: a neon maze-chase arcade game with classic and random mazes"
 license = "MIT"
@@ -8,6 +8,10 @@ repository = "https://github.com/techytj/nubby-nibbles"
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
+# Settings > Updates: check GitHub and install the new version
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+sha2 = "0.11"
+serde_json = "1"
 
 # game controllers on Windows and macOS (Linux reads the kernel's gamepad events directly)
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

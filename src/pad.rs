@@ -366,7 +366,7 @@ mod win {
 // ---------------------------------------------------------------------------
 // anything else: no controllers
 // ---------------------------------------------------------------------------
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows, target_os = "android")))]
 mod other {
     use super::PadState;
     pub struct Backend;
@@ -385,7 +385,63 @@ mod other {
 
 #[cfg(target_os = "linux")]
 use linux::Backend;
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows, target_os = "android")))]
 use other::Backend;
+#[cfg(target_os = "android")]
+use tv::Backend;
+
+// ---------------------------------------------------------------------------
+// Android TV: the Shield controller and remote, handed over by the activity
+// (packaging/android/ShieldPad.java -> src/android.rs)
+// ---------------------------------------------------------------------------
+#[cfg(target_os = "android")]
+mod tv {
+    use super::PadState;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// the remote's Back key since the last frame (read with `take_back`)
+    pub static BACK: AtomicBool = AtomicBool::new(false);
+
+    pub struct Backend;
+    impl Backend {
+        pub fn new() -> Self {
+            Backend
+        }
+        pub fn disabled() -> Self {
+            Backend
+        }
+        pub fn poll(&mut self) -> (PadState, Option<String>) {
+            let (p, h, _, back) = crate::android::take(0.35);
+            if back {
+                BACK.store(true, Ordering::Relaxed);
+            }
+            let (su, sd, sl, sr) = super::stick_dirs(h.lx, -h.ly);
+            let s = PadState {
+                up: h.dy > 0 || su,
+                down: h.dy < 0 || sd,
+                left: h.dx < 0 || sl,
+                right: h.dx > 0 || sr,
+                // (taps shorter than a frame still show for one frame, so they press)
+                south: p.a || h.fire,
+                east: p.b,
+                face_other: p.x || p.y,
+                start: p.start,
+                select: p.back,
+                bumper: p.lb || p.rb || p.lt || p.rt,
+            };
+            (s, Some("SHIELD CONTROLLER".into()))
+        }
+    }
+
+    pub fn take_back() -> bool {
+        BACK.swap(false, Ordering::Relaxed)
+    }
+}
+
+/// Android TV: the remote's Back key was pressed since the last call.
+#[cfg(target_os = "android")]
+pub fn take_back() -> bool {
+    tv::take_back()
+}
 #[cfg(any(windows, target_os = "macos"))]
 use win::Backend;

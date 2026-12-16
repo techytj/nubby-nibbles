@@ -40,6 +40,7 @@ Grab the file for your system from the
 | Any Linux (AppImage) | `NubbyNibbles-<version>-x86_64.AppImage` | `chmod +x NubbyNibbles-*.AppImage`, then run it; nothing to install |
 | Windows 10 / 11 (installer) | `NubbyNibbles-<version>-windows-x64-setup.exe` | Run it; no administrator rights needed. Adds a Start menu shortcut and can be removed from Settings → Apps |
 | Windows 10 / 11 (portable) | `NubbyNibbles-<version>-windows-x64.zip` | Unzip it anywhere and run `NubbyNibbles.exe` |
+| Android TV (NVIDIA Shield) | `NubbyNibbles-<version>-android-tv.apk` | Sideload it (Downloader app or `adb install`); plays with the Shield controller or remote |
 | Mac (macOS 11 or newer, Apple Silicon or Intel) | `NubbyNibbles-<version>-macOS.dmg` | Open it and drag **Nubby Nibbles** onto Applications |
 
 On Linux the game appears in your app menu as **Nubby Nibbles**, or run
@@ -59,6 +60,22 @@ Keep the whole `NubbyNibbles` folder together. Its `mesa` folder holds a
 software graphics renderer the game switches to by itself on PCs whose
 graphics driver can't run it, such as virtual machines or PCs without a
 proper graphics driver installed.
+
+## Updates
+
+**Settings → Updates** checks GitHub for a newer version, only when you open it.
+It downloads the file for how you installed the game, checks it against the
+release's `SHA256SUMS` list, installs it and restarts the game. Copies that can't
+replace themselves (built from source, or a Mac app run from the disk image) get
+a link to the download page instead. Nothing is sent except the request itself.
+
+## Frame rate
+
+Settings → FPS shows a frame-rate counter (also Ctrl+Shift+F).
+`nubby-nibbles --bench [seconds]` plays the title, Story and Random with vsync
+off and prints frame times. On Android TV the rate goes to the log every 5
+seconds (`adb logcat -s GameFps`). `packaging/android/build-apk.sh` builds the
+APK; its signing key stays outside the repo in `../nubby-android-signing`.
 
 ## Controls
 

@@ -245,7 +245,125 @@ pub fn background(t: f32) {
     glow(sw * 0.5 + (t * 0.1).sin() * sw * 0.1, sh * 0.45, r * 0.55, Color::new(0.10, 0.08, 0.30, 0.35));
 }
 
+/// Many small circles in a few draw calls (instead of one call apiece): dots and
+/// particles. Small circles get fewer sides, which nobody can see.
+pub struct Circles {
+    verts: Vec<Vertex>,
+    idx: Vec<u16>,
+}
+
+impl Circles {
+    pub fn new() -> Self {
+        Circles { verts: Vec::with_capacity(4096), idx: Vec::with_capacity(8192) }
+    }
+
+    pub fn add(&mut self, x: f32, y: f32, r: f32, c: Color) {
+        if r <= 0.0 || c.a <= 0.0 {
+            return;
+        }
+        let n: u16 = if r < 3.0 { 8 } else if r < 8.0 { 12 } else { 20 };
+        // (kept well inside the room set in main.rs for one draw call)
+        if self.verts.len() + n as usize + 2 > 9000 || self.idx.len() + 3 * n as usize > 14000 {
+            self.flush();
+        }
+        let base = self.verts.len() as u16;
+        self.verts.push(Vertex::new(x, y, 0.0, 0.0, 0.0, c));
+        for i in 0..n {
+            let a = i as f32 / n as f32 * TAU;
+            self.verts.push(Vertex::new(x + a.cos() * r, y + a.sin() * r, 0.0, 0.0, 0.0, c));
+        }
+        for i in 0..n {
+            self.idx.extend_from_slice(&[base, base + 1 + i, base + 1 + (i + 1) % n]);
+        }
+    }
+
+    pub fn flush(&mut self) {
+        if !self.idx.is_empty() {
+            draw_mesh(&Mesh { vertices: std::mem::take(&mut self.verts), indices: std::mem::take(&mut self.idx), texture: None });
+            self.verts.reserve(4096);
+            self.idx.reserve(8192);
+        }
+    }
+}
+
+thread_local! {
+    /// The maze's walls and fills as ready-made meshes, for the game and the title's
+    /// demo (two mazes on screen at most). They only change with the maze, its size
+    /// on screen, its colours or the end-of-level flash, so they're built once
+    /// rather than every frame.
+    static MAZE_CACHE: std::cell::RefCell<Vec<(u64, Vec<Mesh>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Set while the maze is being built into the cache: draws are kept, not drawn.
+    static RECORD: std::cell::RefCell<Option<Vec<Mesh>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn maze_key(v: &View, g: &Game, flash_white: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.ts.to_bits().hash(&mut h);
+    g.palette_index().hash(&mut h);
+    flash_white.hash(&mut h);
+    // which maze: where it lives, the level, and a few of its pieces
+    (&g.maze as *const _ as usize).hash(&mut h);
+    g.level.hash(&mut h);
+    g.maze.walls.len().hash(&mut h);
+    g.maze.fills.len().hash(&mut h);
+    let n = g.maze.walls.len();
+    for w in [g.maze.walls.first(), g.maze.walls.get(n / 2), g.maze.walls.last()].into_iter().flatten() {
+        format!("{w:?}").hash(&mut h);
+    }
+    h.finish()
+}
+
+/// draw_mesh, or into the cache while it's being built.
+fn put_mesh(m: Mesh) {
+    let left = RECORD.with(|r| match r.borrow_mut().as_mut() {
+        Some(list) => {
+            list.push(m);
+            None
+        }
+        None => Some(m),
+    });
+    if let Some(m) = left {
+        draw_mesh(&m);
+    }
+}
+
+/// A filled circle as a mesh (so it can be cached).
+fn put_circle(x: f32, y: f32, r: f32, c: Color) {
+    let mut cs = Circles::new();
+    cs.add(x, y, r, c);
+    put_mesh(Mesh { vertices: cs.verts, indices: cs.idx, texture: None });
+}
+
+/// The maze, from the cache when it's unchanged; the cache is laid out with the
+/// maze's corner at 0,0 and moved into place (so a screen shake doesn't rebuild it).
 pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
+    let key = maze_key(&View { ox: 0.0, oy: 0.0, ts: v.ts }, g, flash_white);
+    let hit = MAZE_CACHE.with(|c| c.borrow().iter().any(|(k, _)| *k == key));
+    if !hit {
+        RECORD.with(|r| *r.borrow_mut() = Some(Vec::new()));
+        build_maze(&View { ox: 0.0, oy: 0.0, ts: v.ts }, g, flash_white);
+        let meshes = RECORD.with(|r| r.borrow_mut().take()).unwrap_or_default();
+        MAZE_CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            c.insert(0, (key, meshes));
+            c.truncate(4);
+        });
+    }
+    let gl = unsafe { get_internal_gl() };
+    gl.quad_gl.push_model_matrix(Mat4::from_translation(vec3(v.ox, v.oy, 0.0)));
+    MAZE_CACHE.with(|c| {
+        if let Some((_, ms)) = c.borrow().iter().find(|(k, _)| *k == key) {
+            for m in ms {
+                draw_mesh(m);
+            }
+        }
+    });
+    let gl = unsafe { get_internal_gl() };
+    gl.quad_gl.pop_model_matrix();
+}
+
+fn build_maze(v: &View, g: &Game, flash_white: bool) {
     let pal = palette(g.palette_index());
     let ts = v.ts;
     // solid tint inside the wall blocks, ending exactly on the rounded outline
@@ -256,7 +374,7 @@ pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
             FillPiece::Rect(x0, y0, x1, y1) => {
                 let a = v.p(x0, y0);
                 let b = v.p(x1, y1);
-                draw_rectangle(a.x, a.y, b.x - a.x, b.y - a.y, fill);
+                put_rect(a.x, a.y, b.x - a.x, b.y - a.y, fill);
             }
             FillPiece::Fan(px, py, ax, ay, r, st) => {
                 let apex = v.p(px, py);
@@ -271,7 +389,7 @@ pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
                 for i in 1..=seg as u16 {
                     idx.extend_from_slice(&[0, i, i + 1]);
                 }
-                draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
+                put_mesh(Mesh { vertices: verts, indices: idx, texture: None });
             }
             FillPiece::Ring(cx, cy, r0, r1, st) => {
                 let seg = 12;
@@ -288,7 +406,7 @@ pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
                     let b = k * 2;
                     idx.extend_from_slice(&[b, b + 1, b + 3, b, b + 3, b + 2]);
                 }
-                draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
+                put_mesh(Mesh { vertices: verts, indices: idx, texture: None });
             }
         }
     }
@@ -307,7 +425,7 @@ pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
         let mut idx: Vec<u16> = Vec::new();
         let flush = |verts: &mut Vec<Vertex>, idx: &mut Vec<u16>| {
             if !idx.is_empty() {
-                draw_mesh(&Mesh { vertices: std::mem::take(verts), indices: std::mem::take(idx), texture: None });
+                put_mesh(Mesh { vertices: std::mem::take(verts), indices: std::mem::take(idx), texture: None });
             }
         };
         let quad = |verts: &mut Vec<Vertex>, idx: &mut Vec<u16>, p: [Vec2; 4]| {
@@ -342,7 +460,7 @@ pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
                 }
                 WallPiece::Dot(x, y) => {
                     let p = v.p(x, y);
-                    draw_circle(p.x, p.y, w, c);
+                    put_circle(p.x, p.y, w, c);
                 }
             }
         }
@@ -361,20 +479,33 @@ pub fn draw_maze(v: &View, g: &Game, flash_white: bool) {
             for i in 1..=seg as u16 {
                 ci.extend_from_slice(&[0, i, i + 1]);
             }
-            draw_mesh(&Mesh { vertices: cv, indices: ci, texture: None });
+            put_mesh(Mesh { vertices: cv, indices: ci, texture: None });
         }
     }
     // pen door
     let a = v.p(maze::DOOR_X0 as f32 - 0.1, maze::DOOR_Y as f32 + 0.5);
     let b = v.p(maze::DOOR_X0 as f32 + 2.1, maze::DOOR_Y as f32 + 0.5);
-    draw_line(a.x, a.y, b.x, b.y, ts * 0.32, Color::new(1.0, 0.6, 0.85, 0.25));
-    draw_line(a.x, a.y, b.x, b.y, ts * 0.14, Color::new(1.0, 0.72, 0.9, 1.0));
+    put_line(a, b, ts * 0.32, Color::new(1.0, 0.6, 0.85, 0.25));
+    put_line(a, b, ts * 0.14, Color::new(1.0, 0.72, 0.9, 1.0));
+}
+
+fn put_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
+    let v = |a: f32, b: f32| Vertex::new(a, b, 0.0, 0.0, 0.0, c);
+    put_mesh(Mesh { vertices: vec![v(x, y), v(x + w, y), v(x + w, y + h), v(x, y + h)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
+}
+
+fn put_line(a: Vec2, b: Vec2, w: f32, c: Color) {
+    let d = (b - a).normalize_or_zero();
+    let n = vec2(-d.y, d.x) * w * 0.5;
+    let v = |p: Vec2| Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, c);
+    put_mesh(Mesh { vertices: vec![v(a + n), v(b + n), v(b - n), v(a - n)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
 }
 
 pub fn draw_dots(v: &View, g: &Game) {
     let pal = palette(g.palette_index());
     let ts = v.ts;
     let blink = (g.time * 5.0).floor() as i32 % 2 == 0 || g.phase != Phase::Playing;
+    let mut cs = Circles::new();
     for y in 0..H {
         for x in 0..W {
             let d = g.maze.dots[(y * W + x) as usize];
@@ -383,9 +514,11 @@ pub fn draw_dots(v: &View, g: &Game) {
             }
             let p = v.p(x as f32 + 0.5, y as f32 + 0.5);
             if d == 1 {
-                draw_circle(p.x, p.y, ts * 0.26, with_a(pal.dot, 0.10));
-                draw_circle(p.x, p.y, ts * 0.12, pal.dot);
+                cs.add(p.x, p.y, ts * 0.26, with_a(pal.dot, 0.10));
+                cs.add(p.x, p.y, ts * 0.12, pal.dot);
             } else {
+                // (power pills are few: drawn in order, over the dots so far)
+                cs.flush();
                 let pulse = 0.5 + 0.5 * (g.time * 6.0).sin();
                 glow(p.x, p.y, ts * (0.9 + 0.25 * pulse), with_a(pal.dot, 0.35));
                 if blink {
@@ -395,6 +528,7 @@ pub fn draw_dots(v: &View, g: &Game) {
             }
         }
     }
+    cs.flush();
 }
 
 /// Filled ellipse with axes `a` and `b` (vectors), optional centre colour.
@@ -1027,11 +1161,13 @@ pub fn draw_bonus(c: Vec2, r: f32, kind: usize, t: f32) {
 }
 
 pub fn draw_particles(v: &View, g: &Game) {
+    let mut cs = Circles::new();
     for p in &g.particles {
         let k = (p.life / p.max).clamp(0.0, 1.0);
         let s = v.p(p.pos.x, p.pos.y);
-        draw_circle(s.x, s.y, v.ts * p.size * (0.5 + k), rgba(p.color, k));
+        cs.add(s.x, s.y, v.ts * p.size * (0.5 + k), rgba(p.color, k));
     }
+    cs.flush();
 }
 
 /// The final boss's pulsing fire aura (blue while frightened).
