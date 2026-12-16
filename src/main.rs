@@ -15,6 +15,7 @@ mod game;
 mod jukebox;
 mod maze;
 mod menus;
+mod nav;
 mod pad;
 mod perf;
 mod update;
@@ -445,9 +446,9 @@ impl App {
     ];
 
     /// The title item reached by moving one step (dx, dy) from the current one.
-    /// Left / right move along a row (wrapping round); up / down go to the
-    /// nearest button in the next row (wrapping top to bottom), remembering the
-    /// column across the full-width rows.
+    /// Left / right move along a row; up / down go to the nearest button in the
+    /// next row, remembering the column across the full-width rows. At an edge the
+    /// highlight stays put (no wrapping round, so a press always goes where it points).
     fn title_move(&mut self, dx: i32, dy: i32) -> usize {
         let grid = Self::TITLE_GRID;
         let (mut row, mut col) = (0usize, 0usize);
@@ -459,14 +460,18 @@ impl App {
         }
         if dx != 0 {
             let n = grid[row].len() as i32;
-            col = (col as i32 + dx).rem_euclid(n) as usize;
+            col = (col as i32 + dx).clamp(0, n - 1) as usize;
             self.menu_x = grid[row][col].1;
             return grid[row][col].0;
         }
         if grid[row].len() > 1 {
             self.menu_x = grid[row][col].1;
         }
-        let row = (row as i32 + dy).rem_euclid(grid.len() as i32) as usize;
+        let next = (row as i32 + dy).clamp(0, grid.len() as i32 - 1) as usize;
+        if next == row {
+            return self.menu;
+        }
+        let row = next;
         let x = self.menu_x;
         grid[row]
             .iter()
@@ -857,8 +862,10 @@ impl App {
                     }
                 } else {
                     // CONTINUE (keep playing from level 22 until the lives run out) or END GAME
-                    if inp.arrows[2] || inp.arrows[3] || inp.menu_up || inp.menu_down {
-                        self.ending_sel = 1 - self.ending_sel;
+                    // the two buttons sit side by side: left is CONTINUE, right is END GAME
+                    let want = if inp.arrows[2] { Some(0) } else if inp.arrows[3] { Some(1) } else { None };
+                    if let Some(k) = want.filter(|&k| k != self.ending_sel) {
+                        self.ending_sel = k;
                         self.audio.select();
                     }
                     let tapped_btn = inp.tap.and_then(|t| self.ending_btns.iter().find(|(r, _)| r.contains(t)).map(|(_, k)| *k));
@@ -1211,19 +1218,35 @@ impl App {
             self.update_card_input(inp);
             return;
         }
-        // rows top to bottom: starting lives, sound on/off, sound test, FPS counter,
-        // updates, back (ids as used by the tap targets)
-        const ORDER: [usize; 6] = [0, 1, 2, 4, 5, 3];
-        let at = ORDER.iter().position(|&i| i == self.set_sel).unwrap_or(0);
-        // up / down move between rows; on the lives row left / right pick 3, 5 or 7,
-        // and on the single-button rows left / right move between rows too
-        let side = self.set_sel != 0 && (inp.arrows[2] || inp.arrows[3]);
-        if inp.menu_up || (side && inp.arrows[2]) {
-            self.set_sel = ORDER[(at + ORDER.len() - 1) % ORDER.len()];
-            self.audio.select();
-        } else if inp.menu_down || (side && inp.arrows[3]) {
-            self.set_sel = ORDER[(at + 1) % ORDER.len()];
-            self.audio.select();
+        // the highlight moves to the button that lies that way on screen (FPS and
+        // UPDATES share a row); the three lives chips count as one row, where
+        // left / right pick 3, 5 or 7 instead
+        let step = (
+            if self.set_sel == 0 { 0 } else { inp.arrows[3] as i32 - inp.arrows[2] as i32 },
+            inp.menu_up as i32 - inp.menu_down as i32,
+        );
+        if step != (0, 0) {
+            let mut ids = Vec::new();
+            let mut rects: Vec<Rect> = Vec::new();
+            let mut lives: Option<Rect> = None;
+            for &(r, id) in &self.settings_buttons {
+                if id >= 10 && id < 30 {
+                    lives = Some(lives.map_or(r, |l| l.combine_with(r)));
+                } else if id < 10 {
+                    ids.push(id);
+                    rects.push(r);
+                }
+            }
+            if let Some(l) = lives {
+                ids.push(0);
+                rects.push(l);
+            }
+            if let Some(at) = ids.iter().position(|&i| i == self.set_sel) {
+                if let Some(k) = nav::pick(&rects, at, step) {
+                    self.set_sel = ids[k];
+                    self.audio.select();
+                }
+            }
         }
         if self.set_sel == 0 && inp.arrows[2] {
             self.step_lives(-1);
@@ -1316,11 +1339,12 @@ impl App {
             self.upd_sel = btns.iter().position(|b| b.2).unwrap_or(0);
             self.upd_btns = btns.len();
         }
-        if inp.arrows[2] || inp.menu_up {
-            self.upd_sel = (self.upd_sel + btns.len() - 1) % btns.len();
+        // the buttons sit in one row along the foot: left / right move, stopping at the ends
+        if inp.arrows[2] && self.upd_sel > 0 {
+            self.upd_sel -= 1;
             self.audio.select();
-        } else if inp.arrows[3] || inp.menu_down {
-            self.upd_sel = (self.upd_sel + 1) % btns.len();
+        } else if inp.arrows[3] && self.upd_sel + 1 < btns.len() {
+            self.upd_sel += 1;
             self.audio.select();
         }
         let mut act = if inp.start { Some(btns[self.upd_sel].0) } else { None };
@@ -1562,28 +1586,27 @@ impl App {
     }
 
     fn update_sounds(&mut self, inp: &Input, dt: f32) {
-        let n = jukebox::CUES.len();
-        let a = jukebox::ANTHEM_COUNT;
-        let half = (n - a) / 2;
-        if inp.menu_up {
-            self.sound_sel = (self.sound_sel + n - 1) % n;
-        }
-        if inp.menu_down {
-            self.sound_sel = (self.sound_sel + 1) % n;
-        }
-        // left / right hop between the two game-sound columns
-        if inp.arrows[2] && self.sound_sel >= a + half {
-            self.sound_sel -= half;
-        }
-        if inp.arrows[3] && self.sound_sel >= a && self.sound_sel < a + half {
-            self.sound_sel += half;
+        // the highlight moves to the sound (or STOP / SOUND / BACK along the foot)
+        // that lies that way on screen
+        let step = (inp.arrows[3] as i32 - inp.arrows[2] as i32, inp.menu_up as i32 - inp.menu_down as i32);
+        if step != (0, 0) {
+            let rects: Vec<Rect> = self.sound_buttons.iter().map(|b| b.0).collect();
+            if let Some(at) = self.sound_buttons.iter().position(|b| b.1 == self.sound_sel) {
+                if let Some(k) = nav::pick(&rects, at, step) {
+                    self.sound_sel = self.sound_buttons[k].1;
+                }
+            }
         }
         let mut pick = None;
         let mut back = inp.pause;
+        let mut tapped = inp.tap.and_then(|t| self.sound_buttons.iter().find(|(r, _)| r.contains(t)).map(|(_, i)| *i));
         if inp.start {
-            pick = Some(self.sound_sel);
+            if self.sound_sel >= 100 {
+                tapped = Some(self.sound_sel);
+            } else {
+                pick = Some(self.sound_sel);
+            }
         }
-        let tapped = inp.tap.and_then(|t| self.sound_buttons.iter().find(|(r, _)| r.contains(t)).map(|(_, i)| *i));
         match tapped {
             Some(100) => back = true,
             Some(101) => self.stop_cue(),
@@ -1739,7 +1762,7 @@ impl App {
             let top = v.row(3.0 + k as f32 * 7.5, 30.0);
             let r = Rect::new(top.x, top.y, ts * 7.0, ts * 2.3);
             let lp = px.min(r.w * 0.8 / font::text_w(label, 1.0).max(1.0)) / 1.2;
-            self.panel_button(r, label, edge, id == 100, lp);
+            self.panel_button(r, label, edge, id == self.sound_sel, lp);
             self.sound_buttons.push((r, id));
         }
     }
@@ -2404,19 +2427,28 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     app.screen = Screen::Settings;
     app.update(right, 1.0 / 60.0);
     let wrap3 = app.lives_opt == 0;
-    // below the lives row, left / right move between the rows like up / down
-    app.update(down, 1.0 / 60.0);
+    // below the lives row the highlight goes where the arrow points: SOUND ON is
+    // full width (right stays), FPS and UPDATES share a row, BACK is under them
+    let up = Input { menu_up: true, ..Input::default() };
     let left = Input { arrows: [false, false, true, false], ..Input::default() };
-    app.update(right, 1.0 / 60.0);
-    let side_down = app.set_sel == 2 && app.lives_opt == 0;
-    app.update(left, 1.0 / 60.0);
-    let side_up = app.set_sel == 1;
+    let mut walk = Vec::new();
+    for i in [down, right, down, down, right, down, up, left, up] {
+        app.draw();
+        app.update(i, 1.0 / 60.0);
+        walk.push(app.set_sel);
+    }
+    // sound on, (stays), sound test, fps, updates, back, fps, (stays), sound test
+    let side_down = walk == vec![1, 1, 2, 4, 5, 3, 4, 4, 2] && app.lives_opt == 0;
+    let side_up = side_down;
+    if !side_down {
+        eprintln!("settings walk {walk:?}");
+    }
     let lives_ok = default3 && five && seven && game7 && wrap3 && side_down && side_up;
-    app.update(down, 1.0 / 60.0);
     app.update(enter, 1.0 / 60.0);
     let opened = app.screen == Screen::Sounds;
     app.update(enter, 1.0 / 60.0);
     let hit = app.sound_now == Some(0);
+    app.draw();
     app.update(down, 1.0 / 60.0);
     app.update(enter, 1.0 / 60.0);
     let anthem = app.sound_now == Some(1) && app.background_loop() == Loop::Fright;
@@ -3332,18 +3364,22 @@ async fn game_main() {
                 let left = Input { arrows: [false, false, true, false], ..Input::default() };
                 let right = Input { arrows: [false, false, false, true], ..Input::default() };
                 let mut path = Vec::new();
-                for i in [down, down, right, down, left, up, up, up, up, left] {
+                for i in [down, down, right, down, left, up, up, up, up, left, down, down, down, right, right, right] {
                     app.update(i, 1.0 / 60.0);
                     path.push(app.menu);
                 }
-                // RANDOM, HOW TO PLAY, ACHIEVEMENTS, QUIT, SETTINGS, HOW TO PLAY, RANDOM, STORY, (wrap) HIGH SCORES, (wrap) QUIT
-                let walked = path == vec![1, 2, 3, 6, 5, 2, 1, 0, 4, 6];
+                // RANDOM, HOW TO PLAY, ACHIEVEMENTS, QUIT, SETTINGS, HOW TO PLAY, RANDOM, STORY,
+                // (top: stays), (left edge: stays), RANDOM, HOW TO PLAY, HIGH SCORES, SETTINGS, QUIT, (right edge: stays)
+                let walked = path == vec![1, 2, 3, 6, 5, 2, 1, 0, 0, 0, 1, 2, 4, 5, 6, 6];
+                if !walked {
+                    eprintln!("title walk {path:?}");
+                }
                 let on_quit = app.menu == 6;
                 app.update(Input { start: true, ..Input::default() }, 1.0 / 60.0);
                 let ok = walked && on_quit && app.quit;
                 let t = app.test.as_mut().unwrap();
                 t.extra = extra;
-                t.title_quit = (ok, format!("title menu grid: down, down, right, down, left, up x4, left visits {:?} (want [1, 2, 3, 6, 5, 2, 1, 0, 4, 6]) {}; lands on QUIT {}; Enter quits {}", path, walked, on_quit, app.quit));
+                t.title_quit = (ok, format!("title menu grid: down, down, right, down, left, up x4, left, down x3, right x3 visits {:?} (want [1, 2, 3, 6, 5, 2, 1, 0, 0, 0, 1, 2, 4, 5, 6, 6]) {}; lands on QUIT {}; Enter quits {}", path, walked, on_quit, app.quit));
                 finish_self_test(&app);
                 break;
             }
