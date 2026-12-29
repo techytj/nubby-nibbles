@@ -583,6 +583,9 @@ pub fn draw_hero(c: Vec2, r: f32, face: Dir, mouth: f32, scale: f32, spin: f32) 
     if scale <= 0.01 {
         return;
     }
+    if let Some(e) = crate::gfx::engine() {
+        return crate::gfx::show::hero(e, c, r * scale, face, mouth, spin);
+    }
     let r = r * scale;
     let ang = match face {
         Dir::Right | Dir::None => 0.0,
@@ -821,6 +824,12 @@ pub const EDIBLE_RGB: [f32; 3] = [0.14, 0.34, 1.0];
 /// once it has blocked a chaser, so the player can see it is about to drop.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_shield(c: Vec2, r: f32, face: Dir, mouth: f32, t: f32, left: f32, hit: bool, front: bool) {
+    if let Some(e) = crate::gfx::engine() {
+        if front {
+            crate::gfx::show::shield(e, c, r, (left * 2.0).min(1.0), hit, t);
+        }
+        return;
+    }
     let mut a = 0.85 + 0.15 * (t * 6.0).sin();
     if left < 1.0 || hit {
         a *= 0.35 + 0.65 * (t * 22.0).sin().abs();
@@ -906,6 +915,16 @@ fn ribbon(from: Vec2, dir: Vec2, len: f32, w: f32, phase: f32, col: Color) {
 /// wobbly mouth. Eaten, only the mask and eyes fly home. Every glow follows
 /// the body's outline.
 pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: f32) {
+    if let Some(e) = crate::gfx::engine() {
+        use crate::gfx::chars::{Mood, Regalia};
+        let who = (0..4).find(|i| ghost_rgb(*i) == col).unwrap_or(0);
+        let mood = match look {
+            GhostLook::Normal => Mood::Hunting,
+            GhostLook::Fright { white } => Mood::Scared(white),
+            GhostLook::Eyes => Mood::Eyes,
+        };
+        return crate::gfx::show::chaser(e, c, r, who, mood, dir, Regalia::None, t);
+    }
     let fright = matches!(look, GhostLook::Fright { .. });
     let flash = matches!(look, GhostLook::Fright { white: true });
     let show_body = !matches!(look, GhostLook::Eyes);
@@ -1080,6 +1099,9 @@ fn quad(p: [Vec2; 4], fill: Color, edge: Color, w: f32) {
 /// A tied karate belt: the waist band, a square knot and two hanging ends,
 /// with stitching rows; the black belt carries gold rank bars.
 pub fn draw_bonus(c: Vec2, r: f32, kind: usize, t: f32) {
+    if let Some(e) = crate::gfx::engine() {
+        return crate::gfx::show::belt(e, c, r, kind, t);
+    }
     let (cloth, edge) = belt_colors(kind);
     glow(c.x, c.y, r * 2.0, Color::new(cloth.r, cloth.g, cloth.b, 0.22));
     let bob = (t * 3.0).sin() * r * 0.04;
@@ -1171,9 +1193,9 @@ pub fn draw_particles(v: &View, g: &Game) {
 }
 
 /// The final boss's pulsing fire aura (blue while frightened).
-fn draw_boss_aura(c: Vec2, r: f32, t: f32, scared: bool) {
+fn draw_boss_aura(c: Vec2, r: f32, t: f32, scared: bool, tint: Color) {
     let pulse = 0.5 + 0.5 * (t * 5.0).sin();
-    let col = if scared { Color::new(0.3, 0.5, 1.0, 0.22) } else { Color::new(1.0, 0.35, 0.08, 0.30 + 0.12 * pulse) };
+    let col = if scared { Color::new(0.3, 0.5, 1.0, 0.22) } else { Color::new(tint.r, tint.g, tint.b, 0.30 + 0.12 * pulse) };
     glow(c.x, c.y, r * (2.3 + 0.25 * pulse), col);
     if !scared {
         for k in 0..8 {
@@ -1186,16 +1208,25 @@ fn draw_boss_aura(c: Vec2, r: f32, t: f32, scared: bool) {
 }
 
 /// Flickering flames over the boss's hood.
-fn draw_flame_crown(c: Vec2, r: f32, t: f32) {
+fn draw_flame_crown(c: Vec2, r: f32, t: f32, tint: Color) {
     for k in 0..5 {
         let u = k as f32 / 4.0 - 0.5;
         let x = c.x + u * r * 1.05;
         let base = c.y - r * (0.78 - u.abs() * 0.35);
         let h = r * (0.55 - u.abs() * 0.35 + 0.12 * (t * 11.0 + k as f32 * 1.7).sin());
         let w = r * 0.2;
-        draw_triangle(vec2(x - w, base), vec2(x + w, base), vec2(x + (t * 9.0 + k as f32).sin() * r * 0.06, base - h), Color::new(1.0, 0.38, 0.08, 1.0));
-        draw_triangle(vec2(x - w * 0.5, base), vec2(x + w * 0.5, base), vec2(x, base - h * 0.6), Color::new(1.0, 0.88, 0.35, 1.0));
+        draw_triangle(vec2(x - w, base), vec2(x + w, base), vec2(x + (t * 9.0 + k as f32).sin() * r * 0.06, base - h), tint);
+        draw_triangle(vec2(x - w * 0.5, base), vec2(x + w * 0.5, base), vec2(x, base - h * 0.6), lerp_c(tint, WHITE, 0.6));
     }
+}
+
+/// A boss on its own in the Classic look (the world map, How to Play).
+pub fn draw_boss(c: Vec2, r: f32, b: crate::levels::Boss, t: f32) {
+    let col = crate::tricks_flat::boss_color(b);
+    draw_boss_aura(c, r * 0.8, t, false, col);
+    let who = if b == crate::levels::Boss::Shadow { 4 } else { b.slot() };
+    draw_ghost(c, r * 0.8, ghost_rgb(who), GhostLook::Normal, Dir::Left, t);
+    draw_flame_crown(c, r * 0.8, t, col);
 }
 
 pub fn draw_actors(v: &View, g: &Game) {
@@ -1226,14 +1257,15 @@ pub fn draw_actors(v: &View, g: &Game) {
             };
             let p = v.p(gh.pos.x, gh.pos.y);
             let t = if g.phase == Phase::Playing || g.demo { g.time } else { 0.0 };
-            if i == 0 && g.boss_hp > 0 && look != GhostLook::Eyes {
-                // the final boss: bigger, wreathed in fire, with a flame crown
+            if g.is_boss(i) && look != GhostLook::Eyes {
+                // a boss: bigger, wreathed in its own colour, with a crown
                 let r = ts * 0.78 * 1.22;
                 let scared = look != GhostLook::Normal;
-                draw_boss_aura(p, r, g.time, scared);
-                draw_ghost(p, r, ghost_rgb(i), look, gh.dir, t + i as f32);
+                let col = crate::tricks_flat::boss_color(g.boss());
+                draw_boss_aura(p, r, g.time, scared, col);
+                draw_ghost(p, r, ghost_rgb(g.wears(i)), look, gh.dir, t + i as f32);
                 if !scared {
-                    draw_flame_crown(p, r, g.time);
+                    draw_flame_crown(p, r, g.time, col);
                 }
                 continue;
             }
@@ -1310,29 +1342,29 @@ pub fn draw_hud(v: &View, g: &Game, hi: u32, blink: bool) {
     let r2 = v.row(27.0, 1.5);
     if g.boss_stage() {
         // final boss: its name and the hits it can still take
-        let fire = Color::new(1.0, 0.45, 0.15, 1.0);
-        let head = "FINAL BOSS";
+        let fire = crate::tricks_flat::boss_color(g.boss());
+        let head = if g.last_stage() { "FINAL BOSS" } else { "BOSS" };
         let hp = px * 0.85;
         font::glow_text(head, r.x - font::text_w(head, hp), r.y + px * 0.5, hp, fire, 1.0);
         let pip = px * 2.6;
         let mut x = r2.x - pip;
         let cy = r2.y + px * 3.5;
-        for k in (0..BOSS_HITS).rev() {
+        for k in (0..g.boss_full()).rev() {
             let on = k < g.boss_hp;
             if on {
-                glow(x, cy, pip * 1.6, Color::new(1.0, 0.4, 0.1, 0.35));
+                glow(x, cy, pip * 1.6, Color::new(fire.r, fire.g, fire.b, 0.35));
                 draw_poly(x, cy, 4, pip, 45.0, fire);
-                draw_poly(x, cy, 4, pip * 0.45, 45.0, Color::new(1.0, 0.9, 0.5, 1.0));
+                draw_poly(x, cy, 4, pip * 0.45, 45.0, lerp_c(fire, WHITE, 0.6));
             } else {
                 draw_poly_lines(x, cy, 4, pip, 45.0, px * 0.5, Color::new(0.5, 0.3, 0.3, 0.8));
             }
             x -= pip * 2.5;
         }
-        let name = "BLAZE";
+        let name = g.boss_name();
         font::glow_text(name, x + pip - px * 1.5 - font::text_w(name, px), r2.y, px, label, 0.6);
     } else {
         font::glow_text(mode, r.x - font::text_w(mode, px), r.y, px, Color::new(0.6, 0.85, 1.0, 1.0), 0.8);
-        let lv = format!("LEVEL {}", g.level);
+        let lv = format!("LEVEL {}", g.level_name());
         font::glow_text(&lv, r2.x - font::text_w(&lv, px), r2.y, px, label, 0.6);
     }
 
@@ -1360,6 +1392,9 @@ pub fn draw_hud(v: &View, g: &Game, hi: u32, blink: bool) {
 
 /// A spinning steel throwing-star trap with a pulsing red warning glow.
 pub fn draw_star_trap(c: Vec2, r: f32, t: f32) {
+    if let Some(e) = crate::gfx::engine() {
+        return crate::gfx::show::star(e, c, r * 0.8, t, 1.0);
+    }
     let pulse = 0.5 + 0.5 * (t * 6.0).sin();
     glow(c.x, c.y, r * (1.9 + 0.3 * pulse), Color::new(1.0, 0.2, 0.25, 0.35 + 0.15 * pulse));
     let rot = t * 2.5;
@@ -1383,6 +1418,9 @@ pub fn draw_center_message(v: &View, g: &Game) {
             let px = v.ts / 7.5;
             let a = (*t / 0.4).min(1.0);
             let p = v.p(14.0, 17.0);
+            let px = px.min(px * v.ts * 26.0 / font::text_w(msg, px).max(1.0));
+            let w = font::text_w(msg, px);
+            macroquad::prelude::draw_rectangle(p.x - w / 2.0 - px * 3.0, p.y + v.ts * 0.15 - px * 3.0, w + px * 6.0, px * 13.0, Color::new(0.0, 0.0, 0.03, 0.72 * a));
             font::centered(msg, p.x, p.y + v.ts * 0.15, px, Color::new(1.0, 0.45, 0.5, a), 1.2);
         }
     }
@@ -1398,18 +1436,22 @@ pub fn draw_center_message(v: &View, g: &Game) {
             }
             if g.boss_stage() && g.boss_hp > 0 {
                 // a banner card over the top of the maze
-                let fire = Color::new(1.0, 0.45, 0.15, 1.0);
-                let tl = v.p(5.0, 5.2);
-                let (w, h) = (ts * 18.0, ts * 4.4);
-                glow(tl.x + w / 2.0, tl.y + h / 2.0, ts * 8.0, Color::new(1.0, 0.35, 0.1, 0.18));
-                draw_rectangle(tl.x, tl.y, w, h, Color::new(0.06, 0.02, 0.03, 0.9));
+                let fire = crate::tricks_flat::boss_color(g.boss());
+                let tl = v.p(4.0, 5.2);
+                let (w, h) = (ts * 20.0, ts * 5.4);
+                glow(tl.x + w / 2.0, tl.y + h / 2.0, ts * 8.0, Color::new(fire.r, fire.g, fire.b, 0.18));
+                draw_rectangle(tl.x, tl.y, w, h, Color::new(0.04, 0.02, 0.05, 0.92));
                 draw_rectangle_lines(tl.x, tl.y, w, h, ts * 0.1, fire);
-                let p = v.p(14.0, 5.9);
-                font::centered("FINAL BOSS", p.x, p.y + ts * 0.15, px * 1.3, fire, 1.4);
-                let p = v.p(14.0, 7.9);
-                let left = if g.boss_hp == BOSS_HITS { "CATCH BLAZE 3 TIMES".to_string() } else { format!("{} MORE HITS ON BLAZE", g.boss_hp) };
-                let left = if g.boss_hp == 1 { "ONE MORE HIT ON BLAZE".to_string() } else { left };
+                let p = v.p(14.0, 5.7);
+                let head = format!("{} {}", if g.last_stage() { "FINAL BOSS" } else { "BOSS" }, g.boss_name());
+                font::centered(&head, p.x, p.y + ts * 0.15, px * 1.2, fire, 1.4);
+                let p = v.p(14.0, 7.5);
+                let left = if g.boss_hp == 1 { "ONE MORE HIT!".to_string() } else { format!("CATCH {} {} TIMES", g.boss_name(), g.boss_hp) };
                 font::centered(&left, p.x, p.y + ts * 0.15, px * 0.8, Color::new(1.0, 0.9, 0.8, 1.0), 0.5);
+                let p = v.p(14.0, 9.0);
+                let s = g.boss().trick();
+                let q = (px * 0.62).min(ts * 19.0 / font::text_w(s, 1.0));
+                font::centered(s, p.x, p.y + ts * 0.15, q, Color::new(1.0, 1.0, 1.0, 0.85), 0.2);
             }
             let p = v.p(14.0, y);
             font::centered("READY!", p.x, p.y + ts * 0.15, px, Color::new(1.0, 0.86, 0.2, 1.0), 1.2);
@@ -1434,6 +1476,9 @@ fn icon_box(r: Rect) {
 /// slot 0 shield, 1 sound, 2 pause, 3 star trap, 4 new maze (Random only).
 /// `n` is how many buttons show (4, or 5 in Random mode).
 pub fn bar_slot(v: &View, i: usize, n: usize) -> Rect {
+    if crate::hud::on() {
+        return crate::hud::slot(i, n);
+    }
     let (size, gap) = (1.6, 0.35);
     let total = n as f32 * size + (n as f32 - 1.0) * gap;
     let x = 14.0 - total / 2.0 + i as f32 * (size + gap);
@@ -1443,6 +1488,9 @@ pub fn bar_slot(v: &View, i: usize, n: usize) -> Rect {
 
 /// Star-trap button (play only), right of the pause button, with the number held.
 pub fn draw_trap_button(v: &View, held: u32, t: f32, n: usize) -> Rect {
+    if crate::hud::on() {
+        return crate::hud::power(3, n, held, 0.0, t);
+    }
     let ts = v.ts;
     let r = bar_slot(v, 3, n);
     let s = r.w;
@@ -1459,6 +1507,9 @@ pub fn draw_trap_button(v: &View, held: u32, t: f32, n: usize) -> Rect {
 /// star-trap button on the other side of the pause and sound buttons. While a
 /// shield is up, a ring round the button drains as the shield runs down.
 pub fn draw_shield_button(v: &View, held: u32, active: f32, t: f32, n: usize) -> Rect {
+    if crate::hud::on() {
+        return crate::hud::power(0, n, held, active, t);
+    }
     let ts = v.ts;
     let r = bar_slot(v, 0, n);
     let s = r.w;
@@ -1509,11 +1560,17 @@ pub fn draw_shield_button(v: &View, held: u32, active: f32, t: f32, n: usize) ->
 /// Random mode only: a button that swaps in a freshly generated maze
 /// (keyboard N). Sits right of the star-trap button.
 pub fn draw_new_maze_button(v: &View, active: bool, t: f32) -> Rect {
-    let r = bar_slot(v, 4, 5);
+    let full = bar_slot(v, 4, 5);
+    if crate::hud::on() {
+        crate::hud::small(4, 5);
+    }
+    let r = squared(full);
     let s = r.w;
     let col = Color::new(0.45, 1.0, 0.85, if active { 1.0 } else { 0.35 });
-    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.3, 1.0, 0.8, if active { 0.12 } else { 0.04 }));
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(col.r, col.g, col.b, if active { 0.7 } else { 0.25 }));
+    if !crate::hud::on() {
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.3, 1.0, 0.8, if active { 0.12 } else { 0.04 }));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(col.r, col.g, col.b, if active { 0.7 } else { 0.25 }));
+    }
     // a little maze tile with a circular "regenerate" arrow round it
     let c = vec2(r.x + s * 0.5, r.y + s * 0.5);
     let spin = if active { (t * 0.8).sin() * 0.25 } else { 0.0 };
@@ -1534,19 +1591,39 @@ pub fn draw_new_maze_button(v: &View, active: bool, t: f32) -> Rect {
     draw_rectangle_lines(c.x - q * 1.5, c.y - q * 1.5, q * 3.0, q * 3.0, w * 0.8, col);
     draw_line(c.x - q * 0.5, c.y - q * 1.5, c.x - q * 0.5, c.y + q * 0.5, w * 0.8, col);
     draw_line(c.x + q * 0.5, c.y - q * 0.5, c.x + q * 0.5, c.y + q * 1.5, w * 0.8, col);
-    r
+    full
+}
+
+/// The square in the middle of a button, for its picture.
+fn squared(r: Rect) -> Rect {
+    let s = r.w.min(r.h);
+    Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s)
 }
 
 pub fn draw_buttons(v: &View, title: bool, paused: bool, muted: bool, n: usize) -> (Rect, Rect) {
     let ts = v.ts;
-    let (pr, mr, s) = if title {
+    let on = crate::hud::on();
+    let (pf, mf) = if title {
         let s = ts * 1.7;
         let p = v.row(28.0, 0.2);
-        (Rect::new(-100.0, -100.0, 0.0, 0.0), Rect::new(p.x - s - ts * 0.2, p.y, s, s), s)
+        (Rect::new(-100.0, -100.0, 0.0, 0.0), if on { crate::hud::corner(v) } else { Rect::new(p.x - s - ts * 0.2, p.y, s, s) })
     } else {
-        let m = bar_slot(v, 1, n);
-        (bar_slot(v, 2, n), m, m.w)
+        (bar_slot(v, 2, n), bar_slot(v, 1, n))
     };
+    if on {
+        let edge = Color::new(0.62, 0.70, 0.95, 1.0);
+        if !title {
+            crate::ui::glass(pf, pf.h * 0.42, edge, 0.0);
+        }
+        crate::ui::glass(mf, mf.h * 0.42, edge, 0.0);
+    }
+    let icon_box = |r: Rect| {
+        if !on {
+            icon_box(r)
+        }
+    };
+    let (pr, mr) = (squared(pf), squared(mf));
+    let s = mr.w;
     let c = Color::new(1.0, 1.0, 1.0, 0.8);
     if !title {
         let r = pr;
@@ -1570,12 +1647,30 @@ pub fn draw_buttons(v: &View, title: bool, paused: bool, muted: bool, n: usize) 
         draw_line(m.x + s * 0.62, m.y + s * 0.38, m.x + s * 0.66, m.y + s * 0.62, lw, c);
         draw_line(m.x + s * 0.74, m.y + s * 0.3, m.x + s * 0.8, m.y + s * 0.7, lw, c);
     }
-    (pr, mr)
+    (pf, mf)
+}
+
+thread_local! {
+    /// what the 3D picture remembers between frames: the game in play, and the demo
+    /// behind the title
+    static STAGES: std::cell::RefCell<[crate::gfx::world::Stage; 2]> = std::cell::RefCell::new([crate::gfx::world::Stage::new(), crate::gfx::world::Stage::new()]);
 }
 
 /// Whole game scene (used for play and, dimmed, behind the title).
 pub fn draw_game(v: &View, g: &Game, hi: u32, show_hud: bool) {
     HERO_BELT.store(g.bonus_kind().min(6), std::sync::atomic::Ordering::Relaxed);
+    if let Some(e) = crate::gfx::engine() {
+        STAGES.with(|s| {
+            let st = &mut s.borrow_mut()[!show_hud as usize];
+            st.show(e, g, crate::hud::layout().area, !show_hud);
+            if show_hud {
+                crate::hud::popups(g, st);
+                crate::hud::draw(g, hi);
+                crate::hud::message(g, st);
+            }
+        });
+        return;
+    }
     let flash = g.phase == Phase::LevelDone && g.phase_t >= 1.0 && ((g.phase_t - 1.0) / 0.2) as i32 % 2 == 0;
     let shake = if g.shake > 0.0 {
         vec2((g.time * 90.0).sin(), (g.time * 77.0).cos()) * g.shake * v.ts * 0.12
@@ -1584,6 +1679,7 @@ pub fn draw_game(v: &View, g: &Game, hi: u32, show_hud: bool) {
     };
     let v2 = View { ox: v.ox + shake.x, oy: v.oy + shake.y, ts: v.ts };
     draw_maze(&v2, g, flash);
+    crate::tricks_flat::floor(&v2, g);
     draw_dots(&v2, g);
     draw_particles(&v2, g);
     // characters vanish into the tunnels at the maze edge, as in the arcade
@@ -1594,11 +1690,33 @@ pub fn draw_game(v: &View, g: &Game, hi: u32, show_hud: bool) {
     gl.flush();
     gl.quad_gl.scissor(Some(((left * dpi).floor() as i32, 0, ((right - left) * dpi).ceil() as i32, (screen_height() * dpi).ceil() as i32)));
     draw_actors(&v2, g);
+    crate::tricks_flat::action(&v2, g);
+    crate::tricks_flat::dark(&v2, g);
     let mut gl = unsafe { get_internal_gl() };
     gl.flush();
     gl.quad_gl.scissor(None);
     if show_hud {
         draw_hud(v, g, hi, false);
+        crate::tricks_flat::timers(v, g);
         draw_center_message(&v2, g);
     }
+}
+
+/// The shield emblem for the 3D display's button.
+pub fn shield_mark(c: Vec2, s: f32, a: f32, lit: bool, t: f32) {
+    if lit {
+        glow(c.x, c.y, s * 1.9, Color::new(0.3, 0.9, 1.0, 0.35 + 0.15 * (t * 6.0).sin()));
+    }
+    // two halves of a crest, one lighter, with a bright rim
+    let side = |x: f32| [vec2(0.0, -1.0), vec2(0.82 * x, -0.72), vec2(0.80 * x, 0.08), vec2(0.46 * x, 0.66), vec2(0.0, 1.05)];
+    for (k, col) in [(1.18, Color::new(0.80, 0.98, 1.0, a)), (1.0, Color::new(0.10, 0.42, 0.68, a))] {
+        for x in [-1.0f32, 1.0] {
+            let p = side(x);
+            let c2 = if k == 1.0 && x < 0.0 { Color::new(0.20, 0.62, 0.88, a) } else { col };
+            for q in 1..4 {
+                draw_triangle(c + p[0] * s * k, c + p[q] * s * k, c + p[q + 1] * s * k, c2);
+            }
+        }
+    }
+    draw_triangle(c + vec2(-0.42, -0.55) * s, c + vec2(-0.12, -0.70) * s, c + vec2(-0.40, 0.10) * s, Color::new(1.0, 1.0, 1.0, 0.45 * a));
 }

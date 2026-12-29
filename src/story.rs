@@ -1,21 +1,24 @@
 //! "The Way of Nubby" — an original underdog martial-arts story told in
-//! five short animated acts between Classic-mode levels (after levels 2, 5, 9,
-//! 13 and 17, the same rhythm as the classic arcade intermissions), and a
+//! five short animated acts between Classic-mode levels (after 1-2, then
+//! after each of the first four bosses), and a
 //! finale after the final boss is beaten.
 
 use crate::font;
 use crate::game::{ghost_rgb, Dir};
 use crate::render::{self, glow, gradient_rect, GhostLook, View};
 use macroquad::prelude::*;
+use crate::gfx::chars::Regalia;
+use crate::gfx::play::{Place, Show};
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
 /// (shown after level, title, length in seconds)
 pub const ACTS: [(u32, &str, f32); 5] = [
     (2, "THE NEW KID", 12.0),
     (5, "THE OLD MASTER", 13.0),
-    (9, "TRAINING", 14.0),
-    (13, "THE TOURNAMENT", 13.0),
-    (17, "THE FINAL ROUND", 14.0),
+    (10, "TRAINING", 14.0),
+    (15, "THE TOURNAMENT", 13.0),
+    (20, "THE FINAL ROUND", 14.0),
 ];
 
 pub fn act_after(level: u32) -> Option<u8> {
@@ -60,12 +63,50 @@ fn hash(i: u32) -> f32 {
 const GROUND: f32 = 23.0;
 const CHAR_R: f32 = 1.25;
 
+/// How an act is being gone through: drawn flat, set out in 3D, or (after that) just the
+/// words over the top.
+enum Pass {
+    Flat,
+    Set(RefCell<Show>),
+    Over,
+}
+
 struct Stage<'a> {
     v: &'a View,
     t: f32,
+    pass: Pass,
+}
+
+/// Run an act in whichever look is on.
+fn stage(v: &View, t: f32, place: Place, marks: &[(f32, f32, f32, f32)], hits: &[(f32, u8)], act: impl Fn(&Stage)) {
+    let Some(e) = crate::gfx::engine() else {
+        act(&Stage { v, t, pass: Pass::Flat });
+        return;
+    };
+    let jolt = hits.iter().filter(|h| h.1 == 0 && t >= h.0).map(|h| (1.0 - (t - h.0) * 2.4).max(0.0)).fold(0.0, f32::max);
+    let st = Stage { v, t, pass: Pass::Set(RefCell::new(Show::open(e, place, t, marks, jolt))) };
+    act(&st);
+    if let Pass::Set(s) = st.pass {
+        s.into_inner().close(e);
+    }
+    act(&Stage { v, t, pass: Pass::Over });
 }
 
 impl Stage<'_> {
+    /// Hand this to the 3D stage; false when it's to be drawn flat instead.
+    fn set(&self, f: impl FnOnce(&mut Show)) -> bool {
+        match &self.pass {
+            Pass::Flat => false,
+            Pass::Set(s) => {
+                f(&mut s.borrow_mut());
+                true
+            }
+            Pass::Over => true,
+        }
+    }
+    fn words(&self) -> bool {
+        !matches!(self.pass, Pass::Set(_))
+    }
     fn p(&self, x: f32, y: f32) -> Vec2 {
         self.v.row(x, y)
     }
@@ -73,15 +114,25 @@ impl Stage<'_> {
         self.v.ts
     }
     fn chomp(&self, x: f32, y: f32, face: Dir, mouth: f32, spin: f32) {
+        let belt = render::HERO_BELT.load(std::sync::atomic::Ordering::Relaxed);
+        if self.set(|s| s.hero(x, y, face, mouth, spin, belt)) {
+            return;
+        }
         render::draw_hero(self.p(x, y), self.ts() * CHAR_R, face, mouth, 1.0, spin);
     }
     fn walk_mouth(&self) -> f32 {
         (0.5 - 0.5 * (self.t * 9.0).cos()).powf(0.6)
     }
     fn gang(&self, i: usize, x: f32, y: f32, face: Dir) {
+        if self.set(|s| s.gang(i, x, y, face, 1.0, Regalia::None)) {
+            return;
+        }
         render::draw_ghost(self.p(x, y), self.ts() * CHAR_R, ghost_rgb(i), GhostLook::Normal, face, self.t + i as f32);
     }
     fn stars(&self, x: f32, y: f32) {
+        if self.set(|s| s.stars(x, y)) {
+            return;
+        }
         for k in 0..3 {
             let a = self.t * 5.0 + k as f32 * TAU / 3.0;
             let p = self.p(x + a.cos() * 1.0, y - 1.6 + a.sin() * 0.35);
@@ -89,6 +140,9 @@ impl Stage<'_> {
         }
     }
     fn puff(&self, x: f32, y: f32, k: f32) {
+        if self.set(|s| s.puff(x, y, k)) {
+            return;
+        }
         if k <= 0.0 || k >= 1.0 {
             return;
         }
@@ -99,6 +153,9 @@ impl Stage<'_> {
         }
     }
     fn burst(&self, x: f32, y: f32, k: f32, col: Color) {
+        if self.set(|s| s.burst(x, y, k, [col.r, col.g, col.b])) {
+            return;
+        }
         if k <= 0.0 || k >= 1.0 {
             return;
         }
@@ -116,8 +173,32 @@ impl Stage<'_> {
         if t < a || t > b {
             return;
         }
+        if !self.words() {
+            return;
+        }
         let alpha = seg(t, a, a + 0.3).min(1.0 - seg(t, b - 0.3, b));
         let px = self.ts() / 7.5;
+        if crate::hud::on() {
+            // like a film: words on a dark band that fades out at both ends
+            let (sw, sh) = (screen_width(), screen_height());
+            let wide = sw > sh;
+            let p = if wide { px * 1.75 } else { px * 1.35 };
+            let text = if wide { vec![lines.join(" ")] } else { lines.iter().map(|l| l.to_string()).collect() };
+            let step = p * 11.5;
+            let h = step * text.len() as f32 + p * 6.0;
+            let y = if wide { sh - h - p * 9.0 } else { self.p(0.0, 27.0).y };
+            let v = |x: f32, y: f32, a: f32| Vertex::new(x, y, 0.0, 0.0, 0.0, Color::new(0.0, 0.0, 0.02, a));
+            let k = 0.72 * alpha;
+            for (x0, x1, a0, a1) in [(0.0, sw * 0.25, 0.0, k), (sw * 0.25, sw * 0.75, k, k), (sw * 0.75, sw, k, 0.0)] {
+                draw_mesh(&Mesh { vertices: vec![v(x0, y, a0), v(x1, y, a1), v(x1, y + h, a1), v(x0, y + h, a0)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
+            }
+            let rise = (1.0 - ease(seg(t, a, a + 0.45))) * p * 5.0;
+            for (i, l) in text.iter().enumerate() {
+                let q = p.min(p * sw * 0.92 / font::text_w(l, p).max(1.0));
+                font::centered(l, sw / 2.0, y + p * 4.2 + i as f32 * step + rise, q, Color::new(1.0, 1.0, 1.0, alpha), 0.35);
+            }
+            return;
+        }
         let top = self.p(1.0, 26.6);
         let h = self.ts() * (1.2 + 1.6 * lines.len() as f32);
         draw_rectangle(top.x, top.y, self.ts() * 26.0, h, Color::new(0.02, 0.02, 0.08, 0.75 * alpha));
@@ -144,6 +225,9 @@ fn star(c: Vec2, r: f32, col: Color) {
 
 /// Master Moss: an old tortoise sage with a staff and a long white beard.
 fn master(st: &Stage, x: f32, y: f32, face_left: bool, staff_angle: f32) {
+    if st.set(|s| s.master(x, y, face_left, staff_angle)) {
+        return;
+    }
     let ts = st.ts();
     let c = st.p(x, y);
     let f = if face_left { -1.0 } else { 1.0 };
@@ -179,6 +263,9 @@ fn master(st: &Stage, x: f32, y: f32, face_left: bool, staff_angle: f32) {
 }
 
 fn trophy(st: &Stage, x: f32, y: f32) {
+    if st.set(|s| s.trophy(x, y)) {
+        return;
+    }
     let ts = st.ts();
     let c = st.p(x, y);
     let gold = Color::new(1.0, 0.82, 0.2, 1.0);
@@ -193,7 +280,7 @@ fn trophy(st: &Stage, x: f32, y: f32) {
 
 fn confetti(st: &Stage, start: f32) {
     let t = st.t - start;
-    if t < 0.0 {
+    if t < 0.0 || st.set(|s| s.confetti(t)) {
         return;
     }
     for i in 0..60u32 {
@@ -224,6 +311,9 @@ fn sky(st: &Stage, top: Color, bottom: Color) {
 }
 
 fn city(st: &Stage) {
+    if st.set(|_| {}) {
+        return;
+    }
     sky(st, Color::new(0.05, 0.03, 0.18, 1.0), Color::new(0.30, 0.08, 0.35, 1.0));
     for i in 0..9u32 {
         let x = i as f32 * 3.2 - 0.5;
@@ -243,6 +333,9 @@ fn city(st: &Stage) {
 }
 
 fn alley(st: &Stage) {
+    if st.set(|_| {}) {
+        return;
+    }
     sky(st, Color::new(0.02, 0.02, 0.07, 1.0), Color::new(0.06, 0.04, 0.12, 1.0));
     for i in 0..14 {
         for j in 0..9 {
@@ -257,6 +350,9 @@ fn alley(st: &Stage) {
 }
 
 fn garden(st: &Stage) {
+    if st.set(|_| {}) {
+        return;
+    }
     sky(st, Color::new(0.03, 0.05, 0.16, 1.0), Color::new(0.10, 0.18, 0.30, 1.0));
     let m = st.p(22.0, 7.0);
     glow(m.x, m.y, st.ts() * 5.0, Color::new(1.0, 1.0, 0.85, 0.25));
@@ -271,6 +367,9 @@ fn garden(st: &Stage) {
 }
 
 fn arena(st: &Stage) {
+    if st.set(|_| {}) {
+        return;
+    }
     sky(st, Color::new(0.04, 0.02, 0.10, 1.0), Color::new(0.12, 0.04, 0.16, 1.0));
     // crowd
     for i in 0..56u32 {
@@ -294,22 +393,21 @@ fn arena(st: &Stage) {
 // ------------------------------------------------------------------ acts
 
 pub fn draw(v: &View, act: u8, t: f32) {
-    let st = Stage { v, t };
+    render::HERO_BELT.store([0, 0, 1, 3, 4][act.min(4) as usize], std::sync::atomic::Ordering::Relaxed);
+    // (time, x, height, width) marks for the camera
+    let hits = cues(act);
     match act {
-        0 => act1(&st),
-        1 => act2(&st),
-        2 => act3(&st),
-        3 => act4(&st),
-        _ => act5(&st),
+        0 => stage(v, t, Place::City, &[(0.0, 9.0, 3.6, 24.0), (2.6, 11.0, 3.2, 19.0), (4.6, 15.5, 3.7, 27.0), (5.4, 11.0, 2.6, 15.0), (6.6, 9.5, 2.8, 16.0), (7.6, 15.0, 3.7, 27.0), (9.6, 7.5, 2.4, 13.0), (12.0, 6.5, 2.2, 10.5)], hits, act1),
+        1 => stage(v, t, Place::Alley, &[(0.0, 9.0, 3.4, 23.0), (3.0, 13.0, 3.9, 26.0), (4.4, 8.5, 2.9, 15.0), (6.2, 10.5, 3.0, 17.0), (6.8, 13.0, 4.0, 27.0), (8.8, 6.5, 2.5, 13.0), (13.0, 6.0, 2.2, 10.5)], hits, act2),
+        2 => stage(v, t, Place::Garden, &[(0.0, 13.5, 3.2, 19.0), (4.4, 13.6, 2.5, 12.0), (4.5, 14.0, 3.6, 26.0), (8.4, 14.0, 3.3, 22.0), (8.5, 14.0, 4.6, 20.0), (10.9, 14.0, 4.4, 13.0), (11.0, 15.0, 2.9, 19.0), (14.0, 14.5, 2.4, 13.5)], hits, act3),
+        3 => stage(v, t, Place::Arena, &[(0.0, 14.0, 4.8, 30.0), (1.5, 13.0, 3.0, 21.0), (5.2, 13.5, 3.2, 23.0), (6.4, 14.0, 3.0, 19.0), (6.9, 9.5, 2.7, 14.0), (8.0, 11.0, 3.2, 21.0), (9.4, 7.5, 2.4, 14.0), (13.0, 7.0, 2.3, 11.5)], hits, act4),
+        _ => stage(v, t, Place::Arena, &[(0.0, 14.0, 4.0, 26.0), (3.0, 11.5, 3.0, 17.0), (5.8, 9.5, 3.0, 12.0), (7.0, 12.0, 3.6, 18.0), (7.6, 14.5, 4.6, 24.0), (9.2, 12.6, 3.2, 20.0), (11.3, 12.6, 3.3, 17.0), (12.0, 15.0, 3.6, 27.0), (14.0, 16.0, 3.0, 20.0)], hits, act5),
     }
     // title card
     let px = v.ts / 7.5;
     let (_, name, len) = ACTS[act as usize % ACTS.len()];
     let fade = seg(t, 0.0, 0.4).min(1.0 - seg(t, len - 0.4, len));
-    let c = v.row(14.0, 0.3);
-    font::centered("THE WAY OF NUBBY", c.x, c.y, px * 0.9, Color::new(0.4, 0.95, 0.8, fade), 0.6);
-    let c = v.row(14.0, 1.5);
-    font::centered(&format!("ACT {}  {}", act + 1, name), c.x, c.y, px * 1.2, Color::new(1.0, 0.85, 0.3, fade), 1.0);
+    heading(v, &format!("ACT {}  {}", act + 1, name), fade);
     if (t * 2.0) as i32 % 2 == 0 {
         let c = v.row(14.0, 33.2);
         font::centered("ENTER OR TAP TO SKIP", c.x, c.y, px * 0.75, Color::new(0.7, 0.75, 0.9, 0.7), 0.0);
@@ -319,6 +417,22 @@ pub fn draw(v: &View, act: u8, t: f32) {
     if k > 0.0 {
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.02, k));
     }
+}
+
+/// The story's name and the act's, up in the corner on wide screens.
+fn heading(v: &View, act: &str, k: f32) {
+    let px = v.ts / 7.5;
+    let (mint, gold) = (Color::new(0.4, 0.95, 0.8, k), Color::new(1.0, 0.85, 0.3, k));
+    if crate::hud::on() && screen_width() > screen_height() * 1.2 {
+        let (x, y) = (v.ts * 1.4, v.ts * 1.1);
+        font::glow_text("THE WAY OF NUBBY", x, y, px * 0.95, mint, 0.6);
+        font::glow_text(act, x, y + px * 11.0, px * 1.5, gold, 0.8);
+        return;
+    }
+    let c = v.row(14.0, 0.3);
+    font::centered("THE WAY OF NUBBY", c.x, c.y, px * 0.9, mint, 0.6);
+    let c = v.row(14.0, 1.5);
+    font::centered(act, c.x, c.y, px * 1.2, gold, 1.0);
 }
 
 fn act1(st: &Stage) {
@@ -393,14 +507,17 @@ fn act3(st: &Stage) {
     if t < 4.5 {
         // polish the lanterns: circles left, circles right
         let lx = 15.0;
+        let dir = if t < 2.25 { 1.0 } else { -1.0 };
+        let a = t * 6.0 * dir;
+        st.chomp(12.0, y, Dir::Right, 0.1, 0.0);
+        if st.set(|s| s.lantern(lx, y - 1.4, -a)) {
+            return act3_words(st);
+        }
         let l = st.p(lx, y - 1.4);
         glow(l.x, l.y, st.ts() * 3.0, Color::new(1.0, 0.7, 0.3, 0.3 + 0.2 * (t * 3.0).sin().abs()));
         draw_rectangle(l.x - st.ts() * 0.8, l.y - st.ts() * 1.0, st.ts() * 1.6, st.ts() * 2.0, Color::new(1.0, 0.55, 0.25, 1.0));
         draw_rectangle(l.x - st.ts() * 1.0, l.y - st.ts() * 1.3, st.ts() * 2.0, st.ts() * 0.3, Color::new(0.3, 0.15, 0.1, 1.0));
         draw_rectangle(l.x - st.ts() * 0.2, l.y + st.ts() * 1.0, st.ts() * 0.4, st.ts() * 1.6, Color::new(0.3, 0.15, 0.1, 1.0));
-        st.chomp(12.0, y, Dir::Right, 0.1, 0.0);
-        let dir = if t < 2.25 { 1.0 } else { -1.0 };
-        let a = t * 6.0 * dir;
         let rag = st.p(lx - 0.4 + a.cos() * 0.7, y - 1.4 + a.sin() * 0.7);
         draw_circle(rag.x, rag.y, st.ts() * 0.35, WHITE);
         if (t * 4.0).fract() < 0.3 {
@@ -410,6 +527,12 @@ fn act3(st: &Stage) {
         // rake the sand
         let k = seg(t, 4.5, 8.5);
         let x = 14.0 + (k * TAU * 1.5).sin() * 8.0;
+        let face = if (k * TAU * 1.5).cos() >= 0.0 { Dir::Right } else { Dir::Left };
+        let fx = if face == Dir::Right { 1.0 } else { -1.0 };
+        st.chomp(x, y, face, 0.1, 0.0);
+        if st.set(|s| s.rake(x, fx)) {
+            return act3_words(st);
+        }
         for row in 0..3 {
             let yy = GROUND + 1.6 + row as f32 * 0.9;
             let mut prev = st.p(1.0, yy);
@@ -420,9 +543,6 @@ fn act3(st: &Stage) {
                 prev = p;
             }
         }
-        let face = if (k * TAU * 1.5).cos() >= 0.0 { Dir::Right } else { Dir::Left };
-        let fx = if face == Dir::Right { 1.0 } else { -1.0 };
-        st.chomp(x, y, face, 0.1, 0.0);
         let a = st.p(x + fx * 0.8, y + 0.2);
         let b = st.p(x + fx * 2.4, y + 1.5);
         draw_line(a.x, a.y, b.x, b.y, st.ts() * 0.15, Color::new(0.6, 0.4, 0.2, 1.0));
@@ -430,7 +550,9 @@ fn act3(st: &Stage) {
     } else if t < 11.0 {
         // balance on the post
         let top = st.p(14.0, y - 2.6);
-        draw_rectangle(top.x - st.ts() * 0.35, top.y, st.ts() * 0.7, st.ts() * 4.0, Color::new(0.45, 0.3, 0.18, 1.0));
+        if !st.set(|s| s.post(14.0, y - 2.6)) {
+            draw_rectangle(top.x - st.ts() * 0.35, top.y, st.ts() * 0.7, st.ts() * 4.0, Color::new(0.45, 0.3, 0.18, 1.0));
+        }
         let wob = (t * 3.0).sin() * 0.3 * (1.0 - seg(t, 9.5, 10.8));
         st.chomp(14.0 + wob, y - 3.85, Dir::Right, 0.05, wob * 0.6);
     } else {
@@ -441,13 +563,17 @@ fn act3(st: &Stage) {
         st.chomp(11.0, y, Dir::Right, 0.1, 0.0);
         for &s in &strikes {
             let k = seg(t, s, s + 0.35);
-            if k > 0.0 && k < 1.0 {
+            if k > 0.0 && k < 1.0 && !st.set(|q| q.block(12.6, y - 0.4, k)) {
                 let c = st.p(12.6, y - 0.4);
                 draw_circle_lines(c.x, c.y, st.ts() * (0.6 + k * 1.2), st.ts() * 0.15, Color::new(0.5, 1.0, 0.85, 1.0 - k));
                 star(c, st.ts() * 0.4 * (1.0 - k), WHITE);
             }
         }
     }
+    act3_words(st);
+}
+
+fn act3_words(st: &Stage) {
     st.caption(0.4, 4.5, &["POLISH EVERY LANTERN.", "CIRCLE RIGHT... CIRCLE LEFT."]);
     st.caption(4.5, 8.5, &["RAKE THE SAND GARDEN.", "SMOOTH AND STEADY."]);
     st.caption(8.5, 11.0, &["BALANCE ON THE POST", "UNTIL THE SUN RISES."]);
@@ -486,7 +612,8 @@ fn act4(st: &Stage) {
         lerp(11.5, 19.0, ease(seg(t, 6.9, 8.0)))
     };
     if t > 6.5 && t < 7.0 {
-        for k in 0..6 {
+        st.set(|s| s.blaze(bx, y - 0.3, 1.0));
+        for k in (0..6).filter(|_| matches!(st.pass, Pass::Flat)) {
             let p = st.p(bx + k as f32 * 0.7, y - 0.3 + (k as f32).sin() * 0.2);
             glow(p.x, p.y, st.ts() * 1.0, Color::new(1.0, 0.5, 0.1, 0.5 - k as f32 * 0.07));
         }
@@ -500,12 +627,12 @@ fn act4(st: &Stage) {
     if t > 7.6 && t < 9.6 {
         st.stars(x, y);
     }
-    if t > 6.9 && t < 7.3 {
+    if t > 6.9 && t < 7.3 && st.words() {
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(1.0, 0.2, 0.1, 0.25 * (1.0 - seg(t, 6.9, 7.3))));
     }
     st.caption(0.3, 5.4, &["THE NEON CUP TOURNAMENT!", "NUBBY WINS ROUND AFTER ROUND."]);
     st.caption(5.4, 9.2, &["BLAZE PLAYS DIRTY", "WITH A CHEAP SHOT!"]);
-    st.caption(9.2, 12.6, &["\"GET UP, CHOMP.", "TRUST YOUR BALANCE.\""]);
+    st.caption(9.2, 12.6, &["\"GET UP, NUBBY.", "TRUST YOUR BALANCE.\""]);
 }
 
 trait IntoColor {
@@ -533,7 +660,7 @@ fn act5(st: &Stage) {
         x = 12.5;
         cy = y;
     }
-    if aura > 0.0 {
+    if aura > 0.0 && !st.set(|s| s.aura(x, cy, [1.0, 0.75, 0.22], aura)) {
         let c = st.p(x, cy);
         glow(c.x, c.y, st.ts() * (3.0 + (t * 6.0).sin() * 0.3), Color::new(1.0, 0.9, 0.4, 0.45 * aura));
         draw_circle_lines(c.x, c.y, st.ts() * (1.8 + (t * 3.0).fract()), st.ts() * 0.08, Color::new(1.0, 0.95, 0.6, 0.6 * aura * (1.0 - (t * 3.0).fract())));
@@ -570,7 +697,9 @@ fn act5(st: &Stage) {
         let bx = 17.5 + (t * 30.0).sin() * 0.12 * seg(t, 12.1, 12.4);
         let by = lerp(4.0, y - 0.3, k);
         let c = st.p(bx, by);
-        glow(c.x, c.y, st.ts() * (3.2 + 0.4 * (t * 6.0).sin()), Color::new(1.0, 0.35, 0.08, 0.5 * k));
+        if !st.set(|s| s.blaze(bx, by, k)) {
+            glow(c.x, c.y, st.ts() * (3.2 + 0.4 * (t * 6.0).sin()), Color::new(1.0, 0.35, 0.08, 0.5 * k));
+        }
         st.gang(0, bx, by, Dir::Left);
         st.puff(bx, y, seg(t, 12.1, 12.7));
         master(st, 4.0, y - 0.1, false, 0.1);
@@ -594,6 +723,9 @@ pub const FINALE_CUES: [(f32, u8); 5] = [(0.3, 0), (3.2, 1), (8.0, 2), (10.0, 1)
 
 /// The Ember Dojo: lantern-lit, warm wood, the gang's banner.
 fn dojo(st: &Stage) {
+    if st.set(|_| {}) {
+        return;
+    }
     sky(st, Color::new(0.10, 0.02, 0.04, 1.0), Color::new(0.30, 0.08, 0.06, 1.0));
     // back wall panels
     for i in 0..7u32 {
@@ -623,10 +755,10 @@ fn dojo(st: &Stage) {
 /// After the final boss: Blaze's fire burns out, the Ember Gang bows, Master
 /// Moss ties on Nubby's black belt and the bullies become friends; then the
 /// "YOU BEAT THE GAME" card with the final score.
-pub fn finale(v: &View, t: f32, score: u32, board: &str) {
-    let st = Stage { v, t };
+fn last_act(st: &Stage) {
+    let t = st.t;
     let y = GROUND - 0.25;
-    dojo(&st);
+    dojo(st);
     // Nubby: brown belt until Master Moss ties on the black one
     render::HERO_BELT.store(if t >= 8.0 { 6 } else { 5 }, std::sync::atomic::Ordering::Relaxed);
     // Blaze: dizzy, his fire fading, then down on one knee
@@ -637,11 +769,13 @@ pub fn finale(v: &View, t: f32, score: u32, board: &str) {
     let bow = |start: f32| ease(seg(t, start, start + 0.6)) * (1.0 - cheer) * 0.7;
     let bx = 16.5;
     let by = y - 0.3 + kneel * 0.35 * (1.0 - cheer) + bow(3.0) - hop(0);
-    if fade > 0.0 {
+    if fade > 0.0 && !st.set(|s| s.blaze(bx, by, fade)) {
         let c = st.p(bx, by);
         glow(c.x, c.y, st.ts() * 3.6, Color::new(1.0, 0.35, 0.08, 0.5 * fade));
     }
-    render::draw_ghost(st.p(bx, by), st.ts() * CHAR_R * (1.0 + 0.2 * fade), ghost_rgb(0), GhostLook::Normal, Dir::Left, t);
+    if !st.set(|s| s.gang(0, bx, by, Dir::Left, 1.0 + 0.2 * fade, if fade > 0.35 { Regalia::Blaze } else { Regalia::None })) {
+        render::draw_ghost(st.p(bx, by), st.ts() * CHAR_R * (1.0 + 0.2 * fade), ghost_rgb(0), GhostLook::Normal, Dir::Left, t);
+    }
     if t < 3.0 {
         st.stars(bx, by - 0.2);
     }
@@ -660,14 +794,14 @@ pub fn finale(v: &View, t: f32, score: u32, board: &str) {
     // Master Moss appears in a puff of smoke and ties on the black belt
     let staff = if t > 7.6 && t < 8.3 { 0.5 } else { 0.1 };
     if t > 6.5 {
-        master(&st, 4.5, y - 0.1, false, staff);
+        master(st, 4.5, y - 0.1, false, staff);
     }
     st.puff(4.5, y - 0.5, seg(t, 6.3, 7.1));
     let nx = 9.0;
     let ny = y - (if t > 13.5 { ((t - 13.5) * 6.0).sin().abs() * 0.9 } else { 0.0 });
     let face = if t > 6.2 && t < 9.5 { Dir::Left } else { Dir::Right };
     let mouth = if t > 10.0 { st.walk_mouth() * 0.7 } else { 0.1 };
-    if t > 8.0 {
+    if t > 8.0 && !st.set(|s| s.aura(nx, ny, [1.0, 0.85, 0.5], 1.0 - seg(t, 8.0, 9.6))) {
         let k = seg(t, 8.0, 9.2);
         let c = st.p(nx, ny);
         glow(c.x, c.y, st.ts() * (2.6 + 1.5 * k), Color::new(1.0, 0.95, 0.7, 0.4 * (1.0 - k)));
@@ -675,20 +809,22 @@ pub fn finale(v: &View, t: f32, score: u32, board: &str) {
     st.burst(nx, ny, seg(t, 8.0, 8.8), Color::new(1.0, 0.95, 0.7, 1.0));
     st.chomp(nx, ny, face, mouth, 0.0);
     if t > 10.0 {
-        trophy(&st, nx, ny - 2.6 - 0.6 * ease(seg(t, 10.0, 10.8)));
-        confetti(&st, 10.0);
+        trophy(st, nx, ny - 2.6 - 0.6 * ease(seg(t, 10.0, 10.8)));
+        confetti(st, 10.0);
     }
     st.caption(0.3, 3.0, &["BLAZE IS BEATEN.", "HIS FIRE BURNS OUT."]);
     st.caption(3.0, 6.2, &["THE EMBER GANG BOWS", "TO NUBBY AT LAST."]);
     st.caption(6.2, 10.0, &["MASTER MOSS TIES ON", "THE BLACK BELT."]);
     st.caption(10.0, 13.5, &["BULLIES NO MORE -", "NOW THEY ARE FRIENDS."]);
     st.caption(13.5, FINALE_CARD, &["AND SO ENDS", "THE WAY OF NUBBY."]);
+}
+
+pub fn finale(v: &View, t: f32, score: u32, board: &str) {
+    let marks = [(0.0, 16.0, 2.8, 14.0), (2.8, 14.5, 3.4, 22.0), (5.8, 17.0, 3.4, 23.0), (6.6, 8.0, 2.8, 16.0), (8.2, 8.5, 2.7, 12.5), (10.2, 13.0, 4.0, 25.0), (14.0, 14.0, 4.4, 27.0), (FINALE_CARD, 14.0, 4.6, 29.0)];
+    stage(v, t, Place::Dojo, &marks, &FINALE_CUES, last_act);
     let px = v.ts / 7.5;
     let head = 1.0 - seg(t, FINALE_CARD - 0.5, FINALE_CARD);
-    let c = v.row(14.0, 0.3);
-    font::centered("THE WAY OF NUBBY", c.x, c.y, px * 0.9, Color::new(0.4, 0.95, 0.8, head), 0.6);
-    let c = v.row(14.0, 1.5);
-    font::centered("FINALE", c.x, c.y, px * 1.2, Color::new(1.0, 0.85, 0.3, head), 1.0);
+    heading(v, "FINALE", head);
     if t < FINALE_CARD && (t * 2.0) as i32 % 2 == 0 && t > 1.5 {
         let c = v.row(14.0, 33.2);
         font::centered("ENTER OR TAP TO SKIP", c.x, c.y, px * 0.75, Color::new(0.7, 0.75, 0.9, 0.7), 0.0);

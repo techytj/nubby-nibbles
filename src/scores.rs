@@ -10,6 +10,16 @@ pub const SIZE: usize = 10;
 pub const PER_MODE: usize = LIVES_CHOICES.len();
 pub const COUNT: usize = 2 * PER_MODE;
 
+/// The story used to be 20 levels and a boss; it's 25 now. Files without this line were
+/// written then.
+const STORY_25: &str = "# story=25";
+
+/// Where a level of the old story is in the new one: the old boss is the new last boss, and
+/// a win (listed one past it) stays a win.
+fn from_old(level: u32) -> u32 {
+    if level > 20 { level + 4 } else { level }
+}
+
 /// Board index for a mode (0 Classic, 1 Random) and a lives choice (index into LIVES_CHOICES).
 pub fn board(mode: usize, lives_opt: usize) -> usize {
     mode * PER_MODE + lives_opt.min(PER_MODE - 1)
@@ -62,6 +72,15 @@ impl Boards {
         let mut b = Boards { lists: std::array::from_fn(|_| Vec::new()), path: file_path() };
         if let Some(p) = &b.path {
             if let Ok(text) = std::fs::read_to_string(p) {
+                b.lists = Self::parse(&text);
+            }
+        }
+        b
+    }
+
+    fn parse(text: &str) -> [Vec<Entry>; COUNT] {
+        let mut lists: [Vec<Entry>; COUNT] = std::array::from_fn(|_| Vec::new());
+        let old = !text.lines().any(|l| l.trim() == STORY_25);
                 for line in text.lines() {
                     let parts: Vec<&str> = line.split_whitespace().collect();
                     if parts.len() != 4 && parts.len() != 5 {
@@ -76,16 +95,20 @@ impl Boards {
                         continue;
                     };
                     if m < 2 {
-                        b.lists[board(m, opt)].push(Entry { name: clean_name(parts[1]), score, level });
+                        let level = if m == 0 && old { from_old(level) } else { level };
+                        lists[board(m, opt)].push(Entry { name: clean_name(parts[1]), score, level });
                     }
                 }
-            }
-        }
-        for l in &mut b.lists {
+        for l in &mut lists {
             l.sort_by(|a, b| b.score.cmp(&a.score));
             l.truncate(SIZE);
         }
-        b
+        lists
+    }
+
+    /// The furthest story level on any board (0 if there's none).
+    pub fn furthest(&self) -> u32 {
+        self.lists[..PER_MODE].iter().flatten().map(|e| e.level).max().unwrap_or(0)
     }
 
     pub fn save(&self) {
@@ -93,7 +116,7 @@ impl Boards {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let mut out = String::new();
+        let mut out = format!("{STORY_25}\n");
         for (i, l) in self.lists.iter().enumerate() {
             let (m, opt) = split(i);
             for e in l {
@@ -148,4 +171,22 @@ pub fn clean_name(s: &str) -> String {
         n.push('-');
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Scores from the 21-level story move to the right places in the 25-level one, once.
+    #[test]
+    fn old_story_levels_move_up() {
+        let old = "0 NUB 90000 22 3\n0 ZOE 50000 21 3\n0 MAX 20000 12 5\n1 SKY 7000 21 3\n0 ACE 900 2\n";
+        let l = Boards::parse(old);
+        assert_eq!(l[0].iter().map(|e| e.level).collect::<Vec<_>>(), vec![26, 25, 2]);
+        assert_eq!(l[1][0].level, 12);
+        assert_eq!(l[board(1, 0)][0].level, 21, "random mode has no story");
+        let new = Boards::parse(&format!("{STORY_25}\n{old}"));
+        assert_eq!(new[0][0].level, 22);
+        assert_eq!(l.iter().flatten().count(), 5);
+    }
 }

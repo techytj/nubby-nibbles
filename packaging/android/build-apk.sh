@@ -28,7 +28,7 @@ JAR="$SDK/platforms/android-36/android.jar"
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1)}
 SIGN=${NUBBY_SIGNING:-$APP/../nubby-android-signing}
 ABIS=${NUBBY_ABIS:-arm64-v8a armeabi-v7a}
-MQ=$(ls -d "$HOME"/.cargo/registry/src/*/miniquad-$(sed -n '/^name = "miniquad"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock) | head -1)
+MQ="$APP/vendor/miniquad"
 W="$APP/target/apk"
 rm -rf "$W" && mkdir -p "$W"/{crate,java,classes,dex,res,apk}
 
@@ -39,6 +39,7 @@ rm -rf "$W" && mkdir -p "$W"/{crate,java,classes,dex,res,apk}
   sed -n '/^\[profile\.dev\]/,$p' Cargo.toml
 } > "$W/crate/Cargo.toml"
 cp Cargo.lock "$W/crate/"
+ln -s "$APP/vendor" "$W/crate/vendor"
 T=()
 for a in $ABIS; do T+=(-t "$a"); done
 (cd "$W/crate" && CARGO_TARGET_DIR="$APP/target/android" cargo ndk "${T[@]}" -P 24 -o "$W/apk/lib" build --release --locked)

@@ -4,6 +4,7 @@
 use crate::font;
 use crate::game::{Event, Game, Mode};
 use crate::render::{self, View};
+use crate::ui::{draw_rectangle, draw_rectangle_lines};
 use macroquad::prelude::*;
 
 pub struct Ach {
@@ -14,7 +15,7 @@ pub struct Ach {
 pub const LIST: [Ach; 24] = [
     Ach { name: "FIRST CLEAR", desc: "CLEAR YOUR FIRST MAZE" },
     Ach { name: "ON A ROLL", desc: "CLEAR 5 MAZES IN ONE GAME" },
-    Ach { name: "DOJO MASTER", desc: "REACH LEVEL 10" },
+    Ach { name: "DOJO MASTER", desc: "BEAT VIOLET, THE SECOND BOSS" },
     Ach { name: "FLAWLESS", desc: "CLEAR 3 MAZES IN A ROW WITHOUT LOSING A LIFE" },
     Ach { name: "EXPLORER", desc: "CLEAR 3 RANDOM MODE MAZES IN ONE GAME" },
     Ach { name: "BULLY BUSTER", desc: "CATCH 25 SCARED BULLIES IN ONE GAME" },
@@ -34,7 +35,7 @@ pub const LIST: [Ach; 24] = [
     Ach { name: "LIGHTNING KICK", desc: "BEAT THE FINAL BOSS IN UNDER 60 SECONDS" },
     Ach { name: "HALL OF FAME", desc: "FINISH STORY MODE WITH 150,000 POINTS" },
     Ach { name: "SECOND WIND", desc: "PLAY ON AFTER THE ENDING AND CLEAR A MAZE" },
-    Ach { name: "ENDLESS DOJO", desc: "REACH LEVEL 30" },
+    Ach { name: "ENDLESS DOJO", desc: "REACH LEVEL 30 IN ANY MODE" },
     Ach { name: "BELT RAINBOW", desc: "EAT A BELT OF ALL SEVEN COLOURS" },
 ];
 
@@ -146,7 +147,7 @@ impl Achievements {
             Event::Death => {
                 self.died_here = true;
                 self.streak = 0;
-                if g.boss_stage() {
+                if g.last_stage() {
                     self.boss_died = true;
                 }
             }
@@ -167,6 +168,9 @@ impl Achievements {
                     if self.random_clears >= EXPLORER_CLEARS {
                         self.unlock(4);
                     }
+                }
+                if g.boss_stage() && g.level == 10 {
+                    self.unlock(2);
                 }
                 if g.won {
                     self.unlock(21);
@@ -215,11 +219,8 @@ impl Achievements {
 
     /// Goals that depend on where the game has got to.
     pub fn check(&mut self, g: &Game) {
-        if g.boss_stage() && self.boss_start.is_none() && !g.won {
+        if g.last_stage() && self.boss_start.is_none() && !g.won {
             self.boss_start = Some(g.time);
-        }
-        if g.level >= 10 {
-            self.unlock(2);
         }
         if g.level >= ENDLESS_LEVEL {
             self.unlock(22);

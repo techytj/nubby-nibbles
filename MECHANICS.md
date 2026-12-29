@@ -35,7 +35,7 @@ tunnel). (all estimated)
   catch. A caught chaser's eyes fly home, revive in the pen and step back out: about 0.9 s at the
   quickest, 2.2 s on average and 3.7 s at the longest on the level 1 maze (measured in-game; estimated).
 - Scatter/chase: L1 7/20/7/20/5/20/5/∞; L2-4 7/20/7/20/5/1033/1/60/∞; L5+ 5/20/5/20/5/1037/1/60/∞.
-- Eat-chaser pause 1 s, first READY 4.3 s (intro tune), later READY 2 s, death 1 s + 1.6 s, level clear 2.8 s.
+- Eat-chaser pause 1 s, READY 3 s at the start of a game, 3.4 s when a world or a boss begins, 2 s otherwise, death 1 s + 1.6 s, level clear 2.8 s.
 
 ## Chasers
 Blaze (flame orange) targets the hero; Violet (purple) 4 tiles ahead; Frost (silver-blue) doubles the vector from
@@ -47,7 +47,20 @@ after a death 7/17/32 dots. Blaze speeds up when 20/10 dots remain on level 1 (t
 rise with level). (all estimated)
 
 ## Modes
-- **Story Mode** (called Classic before 1.2): four fixed, hand-picked mazes (same every game) rotating at levels 1-2, 3-5, 6-9, 10-13, then alternating.
+- **Story Mode**: five worlds of five levels, 25 in all. Every level has a maze of its own (the
+  same every game, so they can be learned), picked to be as unlike each other as possible, and
+  each world's fifth level is its boss. The world map (Story Mode on the title) starts a game
+  from the beginning of any world already reached.
+
+  | World | Levels | What its corridors do | Boss | Hits | Reward |
+  |---|---|---|---|---|---|
+  | Neon City | 1-1 to 1-5 | Boost strips: Nubby runs at 145% on them and for 0.3 s after | Sunny | 2 | 5,000 |
+  | Jade Garden | 2-1 to 2-5 | Bamboo: Nubby can't be seen inside unless a chaser is within 2.6 tiles | Violet | 3 | 7,500 |
+  | Frost Temple | 3-1 to 3-5 | Ice: Nubby 122%, chasers 78%, and no turning back on it | Frost | 3 | 10,000 |
+  | Thunder Peak | 4-1 to 4-5 | Lightning gates: open 5 s, buzz for 1 s, shut for 3.2 s to everybody | Shadow | 3 | 15,000 |
+  | Ember Dojo | 5-1 to 5-5 | Fire vents: rest 4.2 s, glow for 1.2 s, blaze for 1.3 s | Blaze | 4 | 20,000 |
+
+  Gates wait if somebody is standing in them. (all values estimated)
 - **Random**: a brand-new maze is generated for every level: 28×31, mirrored, no dead ends,
   one-tile corridors, 1-2 wrap-around tunnels, every dot reachable, every corridor tile has at least
   two exits and every passage is part of a loop (no area with a single way in or out). Escape rules:
@@ -57,32 +70,33 @@ rise with level). (all estimated)
   mazes, not copied from them): at most 4 junction-less bends away from the outer ring, carving
   prefers wide flat wall blocks and long side-to-side runs, and about 4 in 10 mazes have two tunnels.
   Wall blocks that touch the border with no corridor between join the border. Checked in self-test
-  on 300 seeds; Classic mazes follow the same rules. (estimated)
+  on 300 seeds; Story mazes follow the same rules. Every level also borrows the looks, song and
+  trick of one of the five worlds. (estimated)
 - **New maze (Random only)**: the button right of the star-trap button (or the N key) swaps in a
   fresh maze for the same level at any time during READY or play; score, lives and level stay.
 - **Story (Story Mode only)**: "The Way of Nubby", an original underdog martial-arts tale told in
-  five animated acts after levels 2, 5, 9, 13 and 17 (the classic intermission rhythm): The New Kid,
+  five animated acts after levels 1-2, 1-5, 2-5, 3-5 and 4-5: The New Kid,
   The Old Master (Master Moss), Training, The Tournament, The Final Round. Blaze, Violet, Frost and
   Sunny are the Ember Gang. Each act is 12-14 s and can be skipped with Enter, Space or a tap.
   Act 5 now ends with Blaze refusing to bow, setting up the final battle.
-- **Final boss (Story Mode only)**: Story Mode has 20 levels. Clearing level 20 opens the FINAL BOSS
-  stage (shown as FINAL BOSS in the HUD, not a level number), with a banner during READY.
-  - Blaze, the gang leader, is bigger, wreathed in fire and wears a flame crown. The HUD shows his
-    name and 3 hit markers. Violet, Frost and Sunny play as normal.
-  - Power pills frighten for 5 s here (the level tables give 0 s this late). Speeds are the level 16
-    values (hero 100%, chasers 95%).
-  - Catching frightened Blaze, or knocking him out with a star trap, is one hit (3,000 points; the
-    usual chaser points still count for a catch). Three hits beat him (20,000 more points) and win
-    the game. His hits stay down when Nubby loses a life.
-  - The four power pills come back 6 s after the last one is eaten. Eating every dot does not end
-    the stage; the dots come back.
+- **Bosses (Story Mode only)**: the fifth level of every world. The boss is bigger, wears its own
+  colours, and has its name and hit markers in the HUD. The rest of the gang play as normal.
+  - Sunny glows, then sprints straight ahead. Violet leaps over the walls to a mark on the floor.
+    Frost throws ice along the corridors, which freezes Nubby for 1 s. Shadow, an outsider who
+    takes Blaze's place, puts out the lights, leaving only glowing eyes. Blaze throws fire and
+    leaves burning ground behind him.
+  - Every trick is announced 0.7 to 1.3 s before it happens, and they come quicker with each hit.
+  - Catching the frightened boss, or knocking them out with a star trap, is one hit (3,000 points
+    on top of the usual chaser points). The hits stay down when Nubby loses a life.
+  - Power pills frighten for at least 5 s here, and all four come back 6 s after the last one is
+    eaten. Eating every dot doesn't end the stage; the dots come back.
 - **Ending**: after the boss, the finale "The Way of Nubby" plays in the Ember Dojo (about 17 s):
   Blaze's fire burns out and he kneels, the Ember Gang drop in and bow, Master Moss ties on Nubby's
   black belt, and the former bullies cheer with Nubby as friends. Then a YOU BEAT THE GAME! card
   shows THE END, the final score, the mode and lives. Enter, Esc or a tap (after the first 1.5 s)
   skips to the card. The card then offers CONTINUE or END GAME (left/right or up/down and Enter,
-  or tap; Esc picks END GAME). CONTINUE plays on from level 22 with the same score and lives,
-  with no more bosses or story, until the lives run out. END GAME finishes the run. Either way the
+  or tap; Esc picks END GAME). CONTINUE plays on with the same score and lives: the five
+  worlds come round again with new mazes (shown as 1-1+ and so on) until the lives run out. END GAME finishes the run. Either way the
   game goes to initials for the leaderboard (listed as WIN) or the title. The story ballad plays,
   then the anthem on the card.
   (design from the person's request; all values estimated)
@@ -101,6 +115,15 @@ arrows on a touch screen; Enter or SAVE to keep them), then shows the board with
 flashing. The boards are also on the title screen under HIGH SCORES. Each entry keeps the initials,
 score and the level reached; on the Story Mode boards a game that reached the boss shows BOSS, and a
 won game shows WIN.
+
+## Gifts (power-ups that turn up in the maze)
+A gift appears 5 to 14 tiles from Nubby after 40 dots and then every 90, stays 12 s, and is never
+the same kind twice running. They work in both modes and can overlap.
+- MAGNET (8 s): dots within 3.4 tiles fly to Nubby.
+- TURBO (6 s): Nubby runs at 130%.
+- TIME FREEZE (4 s): the whole gang stops dead.
+- DOUBLE POINTS (12 s): everything counts twice.
+(all values estimated)
 
 ## Star traps (power-up)
 Eat both bonus belts in one level (2) to earn a star trap; carry at most 4. Press Space (or tap the
@@ -139,23 +162,31 @@ brows, a wobbly mouth and their hands thrown up in fright, so they stand out acr
 the end they flash white (with a red mouth) as before. Once eaten only the mask and eyes head home.
 (design from the person's request)
 
-## Sounds
-All sounds are synthesised in the game, played by the same rock band throughout (overdriven
-guitar, drums, bass, horns, lead guitar). There is no theme choice.
-- Dots use two pitch glides (560 to 340 Hz falling, 340 to 560 Hz rising) played as a plucked
-  electric-acoustic guitar string.
-- The background is a chugging one-bar groove that gets faster and tenser as the maze empties
-  (112 to 139 beats per minute).
-- The power pill gives a chord-and-horn hit, then a 138 beats-per-minute anthem loop plays while
-  it lasts, and keeps playing while eaten chasers' eyes head home.
-- Chaser hits climb in pitch, and all four trigger a victory fanfare ("ALL FOUR! SHIELD EARNED!",
-  still 1600 points, and a shield, see Shield).
-- Eyes heading home play a tremolo lick, and a bonus belt plays a guitar lick.
-- A trap strike is a whammy dive bomb, and losing a life is a dive bomb over falling chords.
-- An extra life is a horn call, the game start is a two-bar intro, a level clear is a strummed
-  chord with a soaring note, and the story scenes play a ballad groove.
-- Shield up is a guitar slide into a ringing chord; shield block is a muted chord stab.
+## Sound
+Thirteen songs and 57 effects, all played by one rock band. They are made offline by the studio
+in `tools/band` (`tools/render-audio.sh` plays everything again) and stored as Ogg Vorbis in
+`assets/audio`. Guitars and basses are modelled strings through modelled amplifiers; drums, horns,
+strings, piano and the instruments that give each world its colour come from the FluidR3 GM
+sound bank.
+- Songs: the title, one for each world, the bosses, the last boss, the power pill, the story, the
+  ending, the high scores and Random mode.
+- The music steps back for a moment when something important happens (a catch, a life lost), and
+  songs fade into each other instead of cutting.
+- Dots run up and down four soft plucks, so eating a corridor sounds played and not repeated.
+- Chaser catches climb in pitch, and all four trigger a victory fanfare.
+- The last seconds of a power pill tick, and every danger (gates, vents, each boss's trick) has a
+  warning sound of its own before it happens.
+- Songs are mastered to the same loudness (-14 LUFS, the story and high scores a little softer), with a soft limiter for the loudest moments.
 (design values from the person's request; all timings estimated)
+
+## Two looks
+Settings > LOOK switches between NEW (3D characters and mazes, five places to play in, reflections,
+soft shadows, glow) and CLASSIC (the flat neon look the game had before 2.0). The rules are the
+same in both. A PC whose graphics are done in software starts in Classic.
+- On Android TV the new look has to hold 60 frames per second. The game times itself: if more than
+  1 frame in 10 is late over a stretch of play, it steps down to lighter graphics, and if that isn't
+  enough it changes to Classic and takes LOOK out of Settings. It remembers this for next time.
+  A TV that only runs at 30 Hz is left alone.
 
 ## Intro, title and how to play
 - When the game opens a short intro plays (about 4.6 s, estimated): the logo lights up letter by
@@ -163,13 +194,14 @@ guitar, drums, bass, horns, lead guitar). There is no theme choice.
   tap, click or controller button skips it.
 - The title screen keeps only the logo, STORY MODE, RANDOM MAZE MODE, HOW TO PLAY, ACHIEVEMENTS
   (with a trophy and how many are unlocked), HIGH SCORES, SETTINGS, QUIT and the best scores, over a dimmed demo maze.
-- HOW TO PLAY has three pages: CONTROLS (keyboard, touch and mouse, Xbox or PlayStation
-  controller; marked CONNECTED when one is plugged in), CHARACTERS (Nubby, the four bullies with
+- HOW TO PLAY has five pages: CONTROLS (keyboard, touch and mouse, Xbox or PlayStation
+  controller; marked CONNECTED when one is plugged in), THE GANG (Nubby, the four bullies with
   what each one does, and how scared ones look) and POWER-UPS (dots, power pill, karate belt, star
-  trap, shield, extra life). Left and right or tapping a tab turns the page; Enter steps forward;
+  trap, shield, extra life), WORLDS (each world's trick and the four gifts) and BOSSES (what each
+  one does and how to land a hit). Left and right or tapping a tab turns the page; Enter steps forward;
   Esc, B or BACK returns to the title.
-- The title menu is a grid: up, down, left and right (arrow keys, W/S, d-pad or stick) move to
-  the nearest button that way, wrapping round at the edges.
+- The title menu is a grid: up, down, left and right (arrow keys, W/S, d-pad or stick) go
+  to the nearest button that way and stop at the edges.
 (design from the person's request)
 
 ## Achievements
@@ -188,7 +220,7 @@ BACK, Esc or B returns to the title.
   - TRAPPER: knock out a bully with a star trap. UNTOUCHABLE: block a hit with a shield.
   - ONE MORE TRY: earn 3 extra lives in one game. CHOMP CHAMP: eat 25,000 dots in total.
 - STORY AND SCORE:
-  - DOJO MASTER: reach level 10. STORY TIME: watch 3 story scenes in one game.
+  - DOJO MASTER: beat Violet, the second boss. STORY TIME: watch 3 story scenes in one game.
   - GRANDMASTER: beat the final boss and finish Story Mode. IRON WILL: finish Story Mode starting with 3 lives.
   - NO SCRATCH: beat the final boss without losing a life on the boss stage.
   - LIGHTNING KICK: beat the final boss within 60 s of the boss stage starting.
@@ -199,23 +231,16 @@ BACK, Esc or B returns to the title.
 (design from the person's request; goals estimated)
 
 ## Settings and sound test
-SETTINGS has STARTING LIVES (three cards, 3, 5 or 7; tap one, or use left and right; 3 every time
-the game opens and the choice applies to the next new game), SOUND ON/OFF, SOUND TEST and BACK.
-SOUND TEST lists all 18 sounds: power pill, power music, 1st, 2nd
-and 3rd chaser, all four, dot chomp, background, eyes home, bonus belt, trap strike, extra life,
-level clear, game start, lose a life, story theme, shield up and shield block.
-- Tap a sound, or use the arrows and Enter, to play it.
-- A playing loop stops when it is chosen again or with STOP.
-- SOUND ON/OFF mutes or unmutes.
-- BACK or Esc returns to Settings.
-- In Settings, up and down move between rows; on STARTING LIVES left and right pick 3, 5 or 7,
-  and on the other rows left and right also move between rows.
+SETTINGS has STARTING LIVES (three cards, 3, 5 or 7; 3 every time the game opens and the choice
+applies to the next new game), MUSIC and EFFECTS volume (0 to 100% in quarters), SOUND ON/OFF,
+SOUND TEST, FPS, UPDATES, LOOK and BACK. Everything except the lives is remembered.
+SOUND TEST plays all 13 songs and 28 of the effects. Tap one, or use the arrows and Enter; a
+playing song stops when it is chosen again. BACK or Esc returns to Settings.
 
 ## In-play button bar
 The bottom row has three zones that never overlap: the spare lives on the left (up to three
 icons, then "+N"), the buttons centred and evenly spaced in the middle (shield, sound, pause,
 star trap, and new maze in Random mode) and the recent belts on the right (4, or 3 in Random).
-(design from the person's request)
 (design from the person's request)
 
 ## Controllers

@@ -2,14 +2,17 @@
 
 use crate::font;
 use crate::game::{self, Dir};
+use crate::levels::{self, Trick};
 use crate::render::{self, GhostLook, View};
+use crate::ui::{draw_rectangle, draw_rectangle_lines};
+use crate::{tricks_flat, worlds};
 use macroquad::prelude::*;
 
 /// How long the opening intro runs before the title appears (seconds).
 pub const INTRO_LEN: f32 = 4.6;
 
 /// The HOW TO PLAY pages.
-pub const HELP_TABS: [&str; 3] = ["CONTROLS", "CHARACTERS", "POWER-UPS"];
+pub const HELP_TABS: [&str; 5] = ["CONTROLS", "THE GANG", "POWER-UPS", "WORLDS", "BOSSES"];
 
 const GOLD: Color = Color::new(1.0, 0.82, 0.22, 1.0);
 const MINT: Color = Color::new(0.45, 1.0, 0.82, 1.0);
@@ -79,6 +82,13 @@ pub fn draw_intro(v: &View, t: f32) {
     let px = ts / 7.5;
     let big = px * 3.4;
     let cx = v.row(14.0, 0.0).x;
+    if crate::hud::on() {
+        // the title's own scene is behind: just the fade in and the hint
+        if t > 1.0 && ((t * 2.0) as i32) % 2 == 0 {
+            font::centered("PRESS ANY KEY", sw / 2.0, sh * 0.93, sh / 330.0, Color::new(0.8, 0.85, 1.0, 0.8), 0.4);
+        }
+        return macroquad::prelude::draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.02, 1.0 - (t / 0.7).min(1.0)));
+    }
 
     // soft spotlight behind the logo
     let pulse = 0.5 + 0.5 * (t * 2.0).sin();
@@ -143,10 +153,12 @@ pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>) -
     font::centered("HOW TO PLAY", c.x, c.y, px * 2.2, GOLD, 1.4);
 
     // page tabs
-    let tab_cols = [SKY, PINK, MINT];
+    let tab_cols = [SKY, PINK, MINT, GOLD, Color::new(1.0, 0.5, 0.35, 1.0)];
+    // (one size for all of them: whatever fits the longest)
+    let lp = HELP_TABS.iter().fold(px * 0.85, |least, name| fit(name, least, ts * 4.6 * 0.86));
     for (k, name) in HELP_TABS.iter().enumerate() {
-        let top = v.row(2.5 + k as f32 * 7.83, 4.0);
-        let r = Rect::new(top.x, top.y, ts * 7.33, ts * 2.1);
+        let top = v.row(2.0 + k as f32 * 4.85, 4.0);
+        let r = Rect::new(top.x, top.y, ts * 4.6, ts * 2.1);
         let on = k == tab;
         let edge = tab_cols[k];
         draw_rectangle(r.x, r.y, r.w, r.h, Color::new(edge.r * 0.15, edge.g * 0.13, edge.b * 0.18, if on { 0.92 } else { 0.45 }));
@@ -157,7 +169,6 @@ pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>) -
             }
         }
         draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.07, with_a(edge, if on { 1.0 } else { 0.4 }));
-        let lp = fit(name, px * 0.85, r.w * 0.86);
         font::centered(name, r.x + r.w / 2.0, r.y + (r.h - lp * 7.0) / 2.0, lp, if on { WHITE } else { SOFT }, if on { 0.8 } else { 0.0 });
         hits.push((r, 10 + k));
     }
@@ -165,7 +176,9 @@ pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>) -
     match tab {
         0 => controls_page(v, pad),
         1 => characters_page(v, t),
-        _ => powerups_page(v, t),
+        2 => powerups_page(v, t),
+        3 => worlds_page(v, t),
+        _ => bosses_page(v, t),
     }
 
     // back
@@ -213,7 +226,7 @@ fn controls_page(v: &View, pad: Option<crate::pad::Brand>) {
         ("M", "SOUND ON / OFF"),
         ("N", "NEW MAZE - RANDOM MODE"),
     ];
-    let touch = [("SWIPE", "MOVE NUBBY"), ("BUTTONS UNDER THE MAZE", "SHIELD, SOUND, PAUSE, TRAP")];
+    let touch = [("SWIPE", "MOVE NUBBY"), ("ON-SCREEN BUTTONS", "SHIELD, SOUND, PAUSE, TRAP")];
     let pad_lines = [
         ("D-PAD / LEFT STICK", "MOVE NUBBY"),
         ("A / CROSS - X, Y TOO", "SELECT, DROP A TRAP"),
@@ -315,5 +328,120 @@ fn powerups_page(v: &View, t: f32) {
                 font::centered("+1", c.x + r * 0.9, c.y - r * 1.0, r * 0.06, MINT, 0.8);
             }
         });
+    }
+}
+
+/// A small picture of each world's trick.
+fn trick_icon(k: Trick, c: Vec2, r: f32, t: f32, col: Color) {
+    match k {
+        Trick::Boost => {
+            for i in 0..3 {
+                let on = ((t * 5.0) as i32 + 2 - i) % 3 == 0;
+                let x = c.x + (i as f32 - 1.25) * r * 0.62;
+                let a = with_a(col, if on { 1.0 } else { 0.4 });
+                draw_line(x, c.y - r * 0.5, x + r * 0.42, c.y, r * 0.18, a);
+                draw_line(x + r * 0.42, c.y, x, c.y + r * 0.5, r * 0.18, a);
+            }
+        }
+        Trick::Bamboo => {
+            for i in 0..4 {
+                let lean = (t * 1.3 + i as f32).sin() * r * 0.07;
+                let x = c.x + (i as f32 - 1.5) * r * 0.42;
+                draw_line(x, c.y + r * 0.8, x + lean, c.y - r * 0.8, r * 0.17, with_a(col, 0.9));
+                for q in 0..3 {
+                    let y = c.y + r * (0.45 - q as f32 * 0.5);
+                    draw_line(x - r * 0.11, y, x + r * 0.11, y, r * 0.06, Color::new(0.02, 0.25, 0.14, 1.0));
+                }
+            }
+        }
+        Trick::Ice => {
+            for i in 0..3 {
+                let a = i as f32 * std::f32::consts::PI / 3.0 + t * 0.3;
+                let d = Vec2::from_angle(a) * r * 0.8;
+                draw_line(c.x - d.x, c.y - d.y, c.x + d.x, c.y + d.y, r * 0.13, col);
+                for s in [-1.0f32, 1.0] {
+                    let m = c + d * 0.62 * s;
+                    for q in [-0.7f32, 0.7] {
+                        let e = m + Vec2::from_angle(a + q) * r * 0.26 * s;
+                        draw_line(m.x, m.y, e.x, e.y, r * 0.09, col);
+                    }
+                }
+            }
+        }
+        Trick::Gate => {
+            for s in [-1.0f32, 1.0] {
+                draw_circle(c.x + s * r * 0.85, c.y, r * 0.2, Color::new(0.75, 0.78, 0.9, 1.0));
+            }
+            let mut p = vec2(c.x - r * 0.7, c.y);
+            for i in 1..=6 {
+                let wob = if i == 6 { 0.0 } else { ((t * 23.0 + i as f32 * 2.4).sin()) * r * 0.28 };
+                let n = vec2(c.x - r * 0.7 + r * 1.4 * i as f32 / 6.0, c.y + wob);
+                draw_line(p.x, p.y, n.x, n.y, r * 0.22, with_a(col, 0.35));
+                draw_line(p.x, p.y, n.x, n.y, r * 0.09, WHITE);
+                p = n;
+            }
+        }
+        Trick::Vent => {
+            for i in 0..3 {
+                let h = r * (1.05 + 0.25 * (t * 7.0 + i as f32 * 2.0).sin()) * if i == 1 { 1.2 } else { 0.8 };
+                let x = c.x + (i as f32 - 1.0) * r * 0.42;
+                draw_triangle(vec2(x - r * 0.28, c.y + r * 0.55), vec2(x + r * 0.28, c.y + r * 0.55), vec2(x, c.y + r * 0.55 - h), with_a(col, 0.95));
+                draw_triangle(vec2(x - r * 0.14, c.y + r * 0.55), vec2(x + r * 0.14, c.y + r * 0.55), vec2(x, c.y + r * 0.55 - h * 0.55), Color::new(1.0, 0.92, 0.5, 1.0));
+            }
+            draw_line(c.x - r * 0.8, c.y + r * 0.66, c.x + r * 0.8, c.y + r * 0.66, r * 0.16, Color::new(0.4, 0.4, 0.48, 1.0));
+        }
+    }
+}
+
+fn worlds_page(v: &View, t: f32) {
+    let more = [
+        "NUBBY SHOOTS ALONG THEM. THE GANG CAN'T.",
+        "HIDE INSIDE AND THE GANG LOSES YOU.",
+        "FAST, BUT NO TURNING BACK. THE GANG SLIPS.",
+        "THEY BUZZ, THEN NOBODY GETS THROUGH.",
+        "THEY GLOW FIRST. MOVE BEFORE THEY BLAZE.",
+    ];
+    for (i, k) in levels::TRICKS.into_iter().enumerate() {
+        let col = worlds::COLORS[i];
+        card(v, 7.0 + i as f32 * 2.72, 2.5, k.words().0, col, crate::gfx::world::NAMES[i], more[i], |c, r| trick_icon(k, c, r * 0.85, t, col));
+    }
+    let ts = v.ts;
+    let px = ts / 7.5;
+    let c = v.row(14.0, 20.95);
+    font::centered("GIFTS THAT TURN UP IN THE MAZE", c.x, c.y, px * 0.8, MINT, 0.7);
+    for (i, k) in levels::GIFTS.into_iter().enumerate() {
+        let rgb = k.rgb();
+        let col = Color::new(rgb[0], rgb[1], rgb[2], 1.0);
+        let p = v.row(2.5 + (i % 2) as f32 * 11.65, 22.4 + (i / 2) as f32 * 4.1);
+        let r = Rect::new(p.x, p.y, ts * 11.35, ts * 3.8);
+        panel(r, col, ts);
+        tricks_flat::gift(vec2(r.x + ts * 1.7, r.y + r.h / 2.0), ts * 1.0, k, t);
+        let w = ts * 7.6;
+        let x = r.x + ts * 3.25;
+        font::glow_text(k.name(), x, r.y + ts * 0.62, fit(k.name(), px * 0.72, w), col, 0.8);
+        let about = format!("{} FOR {} SECONDS", k.about(), k.secs() as u32);
+        for (n, line) in wrap(&about, px * 0.47, w).iter().take(3).enumerate() {
+            font::glow_text(line, x, r.y + ts * (1.62 + n as f32 * 0.64), px * 0.47, SOFT, 0.0);
+        }
+    }
+}
+
+fn bosses_page(v: &View, t: f32) {
+    let how = [
+        "GLOWS, THEN SPRINTS STRAIGHT AHEAD. STEP INTO A SIDE STREET.",
+        "LEAPS OVER THE WALLS. A MARK ON THE FLOOR SHOWS WHERE.",
+        "THROWS ICE DOWN THE CORRIDORS. GET HIT AND YOU'RE STUCK FOR A MOMENT.",
+        "PUTS OUT THE LIGHTS. WATCH FOR GLOWING EYES.",
+        "SPITS FIRE AND LEAVES A BURNING TRAIL. DON'T FOLLOW.",
+    ];
+    for (i, b) in levels::BOSSES.into_iter().enumerate() {
+        let col = tricks_flat::boss_color(b);
+        let tag = format!("{} HITS - {} POINTS", b.hits(), b.reward());
+        card(v, 7.0 + i as f32 * 4.05, 3.8, b.name(), col, &tag, how[i], |c, r| worlds::portrait(b, c, r * 1.05, t + i as f32));
+    }
+    let px = v.ts / 7.5;
+    for (k, line) in ["EAT A POWER PILL, THEN CATCH THE BOSS TO LAND A HIT.", "A STAR TRAP COUNTS AS A HIT TOO. DOTS AND PILLS COME BACK."].iter().enumerate() {
+        let c = v.row(14.0, 27.9 + k as f32 * 1.15);
+        font::centered(line, c.x, c.y, fit(line, px * 0.66, v.ts * 24.0), Color::new(1.0, 0.9, 0.6, 0.95), 0.0);
     }
 }

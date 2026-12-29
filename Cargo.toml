@@ -1,13 +1,18 @@
 [package]
 name = "neon-chomp"
-version = "1.5.1"
+version = "2.0.0"
 edition = "2021"
-description = "Nubby Nibbles: a neon maze-chase arcade game with classic and random mazes"
+description = "Nubby Nibbles: a neon maze-chase arcade game with five worlds and random mazes"
 license = "MIT"
 repository = "https://github.com/techytj/nubby-nibbles"
 
 [dependencies]
+# the 3D logo is carved from the font (macroquad already builds this)
+fontdue = "0.9"
 macroquad = { version = "0.4", features = ["audio"] }
+# songs and effects are Ogg Vorbis, unpacked on worker threads (src/audio.rs)
+lewton = { version = "0.9", default-features = false, features = ["ogg"] }
+quad-snd = "0.2"
 # Settings > Updates: check GitHub and install the new version
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
@@ -30,3 +35,10 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[patch.crates-io]
+# miniquad 0.4.11 with fixes for leaving and coming back to the game on Android (marked "patched")
+miniquad = { path = "vendor/miniquad" }
+# quad-snd 0.2.8, marked "patched" (src/mixer.rs): sounds can be got ready on another thread, take
+# half the memory, change volume without clicks, and round off softly when it all gets loud
+quad-snd = { path = "vendor/quad-snd" }

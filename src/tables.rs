@@ -12,7 +12,8 @@ pub const EAT_PAUSE: f32 = 1.0;
 /// Seconds added to the power-pill timer each time a chaser is caught, so a
 /// quick run of catches near the end of the pill isn't cut short.
 pub const CATCH_BONUS: f32 = 0.5;
-pub const READY_FIRST: f32 = 4.3;
+pub const READY_FIRST: f32 = 3.0;
+pub const READY_GRAND: f32 = 3.4;
 pub const READY_TIME: f32 = 2.0;
 pub const DEATH_FREEZE: f32 = 1.0;
 pub const DEATH_ANIM: f32 = 1.6;
@@ -45,52 +46,35 @@ pub struct LevelSpec {
     pub elroy2: f32,
 }
 
+/// Speeds and times for a level: one smooth climb over the story's 25 levels, then level.
 pub fn spec(level: u32) -> LevelSpec {
-    let (hero, chaser, tunnel, fh, fc) = match level {
-        1 => (0.80, 0.75, 0.40, 0.90, 0.50),
-        2..=4 => (0.90, 0.85, 0.45, 0.95, 0.55),
-        5..=20 => (1.00, 0.95, 0.50, 1.00, 0.60),
-        _ => (0.90, 0.95, 0.50, 0.90, 0.60),
-    };
-    const FT: [f32; 19] = [6., 5., 4., 3., 2., 5., 2., 2., 1., 5., 2., 1., 1., 3., 1., 1., 0., 1., 0.];
-    let idx = (level as usize).saturating_sub(1);
-    let fright_time = if idx < FT.len() { FT[idx] } else { 0.0 };
-    let flashes = if fright_time <= 1.0 { 3 } else { 5 };
-    let (e1, e2) = match level {
-        1 => (20, 10),
-        2 => (30, 15),
-        3..=5 => (40, 20),
-        6..=8 => (50, 25),
-        9..=11 => (60, 30),
-        12..=14 => (80, 40),
-        15..=18 => (100, 50),
-        _ => (120, 60),
-    };
-    let (s1, s2) = match level {
-        1 => (0.80, 0.85),
-        2..=4 => (0.90, 0.95),
-        _ => (1.00, 1.05),
-    };
+    let k = ((level.max(1) - 1) as f32 / 24.0).min(1.0);
+    // Nubby reaches full speed around level 12; the gang closes in all the way
+    let hero = (0.82 + 0.40 * k).min(1.0);
+    let chaser = 0.755 + 0.20 * k.powf(0.62);
+    // power time shrinks from 7 seconds to 3, and a little more after the story
+    let fright_time = if level <= 25 { 7.0 - 4.0 * k } else { (3.0 - (level - 25) as f32 * 0.1).max(1.5) };
+    let elroy = 20.0 + 70.0 * k;
     LevelSpec {
         hero,
         chaser,
-        tunnel,
-        fright_hero: fh,
-        fright_chaser: fc,
+        tunnel: 0.40 + 0.10 * k,
+        fright_hero: (hero + 0.06).min(1.0),
+        fright_chaser: 0.50 + 0.10 * k,
         fright_time,
-        flashes,
-        elroy1_dots: e1,
-        elroy1: s1,
-        elroy2_dots: e2,
-        elroy2: s2,
+        flashes: if fright_time <= 2.0 { 3 } else { 5 },
+        elroy1_dots: elroy as usize,
+        elroy1: chaser + 0.045,
+        elroy2_dots: elroy as usize / 2,
+        elroy2: chaser + 0.09,
     }
 }
 
 /// Scatter / chase schedule in seconds. Even entries are scatter.
 pub fn schedule(level: u32) -> [f32; 7] {
     match level {
-        1 => [7., 20., 7., 20., 5., 20., 5.],
-        2..=4 => [7., 20., 7., 20., 5., 1033., 1. / 60.],
+        0..=2 => [7., 20., 7., 20., 5., 20., 5.],
+        3..=10 => [7., 20., 7., 20., 5., 1033., 1. / 60.],
         _ => [5., 20., 5., 20., 5., 1037., 1. / 60.],
     }
 }
@@ -129,17 +113,31 @@ pub const SHIELD_AFTER_HIT: f32 = 1.0;
 
 pub const BONUS_POINTS: [u32; 7] = [100, 200, 500, 700, 1000, 2000, 5000];
 
-/// Classic mode ends after FINAL_LEVEL: the next stage is the final boss
-/// (shown as FINAL BOSS, not a level number), then the ending. (design values, estimated)
-pub const FINAL_LEVEL: u32 = 20;
-pub const BOSS_LEVEL: u32 = FINAL_LEVEL + 1;
-/// catches (or star-trap knockouts) of the frightened boss needed to win; kept through lost lives
-pub const BOSS_HITS: u32 = 3;
-/// power-pill time on the boss stage (the level tables give 0 s this late)
+/// Story Mode: 25 levels, a boss every fifth. The last of them ends the story.
+pub const BOSS_LEVEL: u32 = 25;
+pub const FINAL_LEVEL: u32 = BOSS_LEVEL - 1;
+/// catches (or star-trap knockouts) the last boss takes; kept through lost lives
+#[allow(dead_code)]
+pub const BOSS_HITS: u32 = 4;
+/// power-pill time in a boss fight
 pub const BOSS_FRIGHT: f32 = 5.0;
 /// the four power pills come back this long after the last one is eaten
 pub const BOSS_PILL_RESPAWN: f32 = 6.0;
 pub const BOSS_HIT_POINTS: u32 = 3000;
-pub const BOSS_BEATEN_POINTS: u32 = 20000;
-/// speed table level the boss stage borrows (hero 100%, chasers 95%)
-pub const BOSS_SPEED_LEVEL: u32 = 16;
+
+/// Boost strips: how much faster, and how long it lasts after leaving one.
+pub const BOOST: f32 = 1.45;
+pub const BOOST_AFTER: f32 = 0.30;
+/// Ice: Nubby slides faster, the gang slips.
+pub const ICE_HERO: f32 = 1.22;
+pub const ICE_CHASER: f32 = 0.78;
+/// Gifts: one turns up after every GIFT_EVERY dots (first after GIFT_FIRST) and stays this long.
+pub const GIFT_FIRST: usize = 40;
+pub const GIFT_EVERY: usize = 90;
+pub const GIFT_LIFETIME: f32 = 12.0;
+pub const TURBO: f32 = 1.30;
+pub const MAGNET_REACH: f32 = 3.4;
+/// Bosses: speed of what they throw, how long ice holds Nubby, how long fire burns behind Blaze.
+pub const SHOT_SPEED: f32 = 8.0;
+pub const FROZEN: f32 = 1.0;
+pub const FLAME_TIME: f32 = 2.4;

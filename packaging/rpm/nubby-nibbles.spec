@@ -14,9 +14,9 @@ Requires:       libglvnd-glx
 
 %description
 Guide Nubby through neon mazes, eat every dot, grab power pills to turn the
-tables on the four chasers, and earn your karate belts. Classic mode has fixed
-mazes; Random mode builds a new maze every level. Plays with keyboard, touch,
-or an Xbox / PlayStation controller, with Arcade and Rock sound themes.
+tables on the four chasers, and earn your karate belts. Story Mode has five
+worlds with 25 mazes and a boss each; Random mode builds a new maze every
+level. Plays with keyboard, touch, or an Xbox / PlayStation controller.
 
 %install
 cp -a %{stage}/. %{buildroot}/

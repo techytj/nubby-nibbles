@@ -2,3 +2,5 @@
 /dist
 /shots
 *.wav
+!/assets/audio/*.wav
+/tools/band/target

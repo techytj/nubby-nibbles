@@ -1,31 +1,41 @@
 # Nubby Nibbles
 
-![Nubby Nibbles](packaging/icons/nubby-nibbles-256.png)
+![Nubby, the gang and the neon city](docs/title.jpg)
 
 A neon maze-chase arcade game. Guide Nubby through the maze, eat every dot,
-grab a power pill to turn the tables on the four chasers, and earn your
-karate belts on the way from white to black.
+grab a power pill to turn the tables on the four chasers, and earn your karate
+belts on the way from white to black.
 
-- **Story Mode**: four hand-made mazes over 20 levels with story scenes, then a
-  **final boss** fight with Blaze and an ending. Then keep playing until your
-  lives run out, or end the game there.
+- **Story Mode**: five worlds, 25 mazes that are all different, story scenes
+  between the worlds and an ending. You can start from any world you've reached.
+- **A trick in every world**: boost strips in Neon City, bamboo to hide in in
+  the Jade Garden, slippery ice in the Frost Temple, lightning gates on Thunder
+  Peak and fire vents in the Ember Dojo.
+- **Five bosses**, each with a move of its own to learn.
 - **Random mode**: a brand-new maze every level (press **N** or the new-maze
   button to roll another one).
+- **Gifts** that turn up in the maze: magnet, turbo, time freeze and double
+  points.
 - **Star traps**: eat both bonus belts in a level to earn a trap you can drop
   behind you.
-- **Shields**: catch all four chasers on one power pill to earn a shield. Switch
-  it on and Nubby glows inside a bubble that blocks one chaser for up to 5
-  seconds.
-- **Story scenes** between levels, a **top-10 leaderboard** for each mode and
-  each lives choice (3, 5 or 7), and
-  an all-rock soundtrack.
+- **Shields**: catch all four chasers on one power pill to earn a bubble that
+  blocks one hit.
+- **A rock soundtrack** with a song for every world, and volume controls for
+  music and effects.
+- **Two looks**: the new 3D one, or Classic, the flat neon look from before 2.0.
+  Switch any time in Settings → Look.
+- **24 achievements** and a top-10 leaderboard for each mode.
 - **Pick your lives** in Settings: start with 3 (the default), 5 or 7, and earn
   a free life every 10,000 points.
-- **24 achievements** to unlock, including Story Mode finishing goals, on a two-page trophy screen.
-- A short **intro**, a clean title screen and a **How to Play** guide to the
-  controls, characters and power-ups.
 - Plays on **keyboard**, **touch / mouse**, or an **Xbox or PlayStation
   controller**.
+
+| | |
+| --- | --- |
+| ![Neon City](docs/neon-city.jpg) | ![Jade Garden](docs/jade-garden.jpg) |
+| ![Frost Temple](docs/frost-temple.jpg) | ![Thunder Peak](docs/thunder-peak.jpg) |
+
+![The last boss in the Ember Dojo](docs/ember-dojo.jpg)
 
 ## Download
 
@@ -70,6 +80,11 @@ replace themselves (built from source, or a Mac app run from the disk image) get
 a link to the download page instead. Nothing is sent except the request itself.
 
 ## Frame rate
+
+The game picks how much detail your graphics can handle. On Android TV it also
+watches its own frame rate: if the TV box can't hold 60 frames per second it
+drops to lighter graphics, and if that isn't enough it plays in the Classic look
+and hides the Look setting.
 
 Settings → FPS shows a frame-rate counter (also Ctrl+Shift+F).
 `nubby-nibbles --bench [seconds]` plays the title, Story and Random with vsync
@@ -126,6 +141,13 @@ packaging/build-all.sh windows    # just one
 Pushing a tag such as `v1.0.0` runs the same builds on GitHub Actions and
 attaches the packages to a release.
 
+### Music and sound
+
+The songs and effects in `assets/audio` are made by a small studio in
+`tools/band`. `tools/render-audio.sh` plays them all again (it needs `ffmpeg`
+and the FluidR3 GM sound bank, `fluid-soundfont-gm` on most systems). You don't
+need it to build the game.
+
 ## Where your scores live
 
 High scores, leaderboards and settings are saved in
@@ -135,3 +157,9 @@ on a Mac and `%APPDATA%\neon-chomp\` on Windows.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+- Instruments: [FluidR3 GM](assets/audio/CREDITS.md) by Frank Wen (MIT)
+- Lettering: Exo 2 ([Open Font License](assets/fonts/OFL.txt))
+- `vendor/` holds slightly changed copies of
+  [miniquad](https://github.com/not-fl3/miniquad) and
+  [quad-snd](https://github.com/not-fl3/quad-snd) (MIT / Apache-2.0)

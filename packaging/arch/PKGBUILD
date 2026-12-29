@@ -28,4 +28,5 @@ package() {
   install -Dm644 packaging/icons/nubby-nibbles.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/nubby-nibbles.png"
   install -Dm644 README.md "$pkgdir/usr/share/doc/nubby-nibbles/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/nubby-nibbles/LICENSE"
+  install -Dm644 assets/audio/CREDITS.md "$pkgdir/usr/share/licenses/nubby-nibbles/MUSIC-CREDITS.md"
 }

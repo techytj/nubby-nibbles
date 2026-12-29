@@ -7,17 +7,23 @@
 //! brand-new maze is generated for every level).
 
 mod achievements;
-mod anthem;
+
 mod audio;
 mod awake;
 mod font;
+mod font_classic;
 mod game;
+mod gfx;
+mod hud;
 mod jukebox;
+mod levels;
 mod maze;
 mod menus;
 mod nav;
+mod pace;
 mod pad;
 mod perf;
+mod ui;
 mod update;
 #[cfg(target_os = "android")]
 mod android;
@@ -25,13 +31,17 @@ mod render;
 mod scores;
 mod story;
 mod tables;
+mod tour;
+mod tricks_flat;
+mod worlds;
 #[cfg(windows)]
 mod winstart;
 
-use audio::{Audio, Loop};
+use audio::{Audio, Fx, Scene, Song};
 use game::{Dir, Event, GState, Game, Mode, Phase};
 use macroquad::prelude::*;
 use render::View;
+use ui::{draw_rectangle, draw_rectangle_lines};
 
 /// Running on a software renderer (the Windows download's bundled Mesa, or Mesa
 /// asked for by hand)? Smoothing edges with 4x MSAA costs those far too much.
@@ -39,11 +49,22 @@ fn software_gl() -> bool {
     ["NUBBY_SOFTWARE_GL", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER"].iter().any(|k| std::env::var_os(k).is_some())
 }
 
+/// `--size 1920x1080`: open at this size (screenshots and tests).
+fn window_size() -> (i32, i32) {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter()
+        .position(|x| x == "--size")
+        .and_then(|i| a.get(i + 1))
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((1280, 760))
+}
+
 fn conf() -> Conf {
     Conf {
         window_title: "Nubby Nibbles".to_string(),
-        window_width: 640,
-        window_height: 820,
+        window_width: window_size().0,
+        window_height: window_size().1,
         high_dpi: true,
         window_resizable: true,
         // (MSAA is not offered on Android TV boxes)
@@ -58,6 +79,13 @@ fn conf() -> Conf {
         }),
         ..Default::default()
     }
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Restyle {
+    No,
+    Waiting,
+    Now,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -80,6 +108,8 @@ enum Screen {
     Settings,
     /// the story finale and YOU BEAT THE GAME card after the final boss
     Ending,
+    /// Story Mode: pick a world to start from
+    Worlds,
 }
 
 /// Starting column for the title menu grid (the left-hand buttons).
@@ -137,6 +167,13 @@ struct SelfTest {
 
 struct App {
     screen: Screen,
+    /// the furthest story world reached, the one picked on the map, and the map itself
+    reached: usize,
+    world_sel: usize,
+    world_btns: Vec<(Rect, usize)>,
+    world_t: f32,
+    /// where this run began, for RESTART
+    from_world: usize,
     game: Game,
     demo: Game,
     menu: usize,
@@ -145,6 +182,15 @@ struct App {
     pause_sel: usize,
     pause_buttons: Vec<(Rect, usize)>,
     audio: Audio,
+    /// the look picked in Settings: Some(true) is Classic; None if never picked
+    look_picked: Option<bool>,
+    /// 1 is shut, 0 is open: covers the change from one screen or level to the next
+    curtain: f32,
+    curtain_for: (Screen, u32),
+    /// steps down on TV boxes that can't keep up
+    pace: pace::Pace,
+    /// graphics waiting to be changed, at the next join between screens
+    restyle: Restyle,
     /// best score for each leaderboard (mode x starting lives)
     hi: [u32; scores::COUNT],
     swipe_start: Option<Vec2>,
@@ -220,16 +266,16 @@ fn load_show_fps() -> bool {
     hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).is_some_and(|t| t.lines().any(|l| l.trim() == "show_fps=1"))
 }
 
-fn save_show_fps(on: bool) {
-    if NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
-    if let Some(p) = hiscore_path().map(|p| p.with_file_name("settings.txt")) {
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(p, format!("show_fps={}\n", on as u8));
-    }
+/// The look picked in Settings (settings.txt: look=new or look=classic); None if never picked.
+fn load_classic() -> Option<bool> {
+    let t = hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok())?;
+    t.lines().find_map(|l| l.trim().strip_prefix("look=").map(|v| v == "classic"))
+}
+
+/// A small number from settings.txt (music=3), if it's there and no more than `most`.
+fn load_num(key: &str, most: u8, usual: u8) -> u8 {
+    let t = hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).unwrap_or_default();
+    t.lines().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')?.parse().ok()).filter(|n| *n <= most).unwrap_or(usual)
 }
 
 fn ach_path() -> Option<std::path::PathBuf> {
@@ -427,8 +473,8 @@ impl App {
         // a won game is listed one past the boss stage, shown as WIN
         let level = if self.game.won { self.game.level.max(tables::BOSS_LEVEL + 1) } else { self.game.level };
         if self.boards.qualifies(mode, self.game.score) {
-            self.audio.stop_all();
-            self.audio.extra();
+            self.audio.hush();
+            self.audio.fx(Fx::HighScore);
             self.entry = Some(NameEntry { mode, score: self.game.score, level, letters: *b"AAA", cursor: 0 });
             self.screen = Screen::Entry;
         } else {
@@ -492,10 +538,13 @@ impl App {
         self.play_lives = self.lives_opt;
         self.ach.start_game(self.game.lives);
         self.toasts.clear();
+        self.from_world = 0;
+        // (a new game always opens with the curtain, even from the same level)
+        self.curtain_for = (Screen::Intro, u32::MAX);
         self.screen = Screen::Play;
         self.paused = false;
-        self.audio.stop_all();
-        self.audio.select();
+        self.audio.hush();
+
         self.handle_events();
     }
 
@@ -506,79 +555,125 @@ impl App {
             self.ach.on_event(e, &self.game);
             save |= matches!(e, Event::LevelClear | Event::Death);
         }
+        if self.screen == Screen::Play && self.game.mode == Mode::Classic {
+            let w = if self.game.won { levels::WORLDS - 1 } else { self.game.world() };
+            if w > self.reached {
+                self.reached = w;
+                if self.test.is_none() && !NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
+                    worlds::save(w);
+                }
+            }
+        }
         self.ach.check(&self.game);
         if !self.ach.fresh.is_empty() {
             for i in self.ach.fresh.drain(..) {
                 self.toasts.push((i, 0.0));
             }
-            self.audio.fruit();
+            self.audio.fx(Fx::Award);
             save = true;
         }
         if save && self.test.is_none() {
             save_ach(&self.ach);
         }
         for e in evs {
-            match e {
-                Event::Intro => self.audio.intro(),
-                Event::Chomp => self.audio.chomp(),
-                Event::Power => self.audio.power_up(),
-                Event::GhostEaten => self.audio.eat_chaser(self.game.combo),
-                Event::Fruit => self.audio.fruit(),
-                Event::Death => self.audio.death(),
-                Event::ExtraLife => self.audio.extra(),
-                Event::LevelClear => self.audio.clear(),
-                Event::Story => self.audio.stop_all(),
-                Event::TrapEarned => self.audio.extra(),
-                Event::TrapDeployed => self.audio.select(),
-                Event::TrapKill => self.audio.eat_ghost(),
-                // the all-four award cue already plays for the catch itself
-                Event::ShieldEarned => {}
-                Event::ShieldUp => self.audio.shield_up(),
-                Event::ShieldBlock => self.audio.shield_block(),
-                Event::BossHit => self.audio.shield_block(),
-                Event::Victory => self.audio.clear(),
-            }
+            use levels::Boss;
+            let f = match e {
+                Event::Chomp => {
+                    self.audio.chomp();
+                    continue;
+                }
+                Event::GhostEaten => {
+                    self.audio.catch(self.game.combo);
+                    continue;
+                }
+                Event::Story => {
+                    self.audio.hush();
+                    continue;
+                }
+                Event::Intro if self.game.boss_stage() => Fx::BossIn,
+                // the first level of each world after the first gets a grander start
+                Event::Intro if self.game.mode == Mode::Classic && self.game.level > 1 && self.game.level % levels::PER_WORLD == 1 => Fx::World,
+                Event::Intro => Fx::Ready,
+                Event::Power => Fx::Power,
+                Event::Fruit => Fx::Belt,
+                Event::Death if self.game.lives <= 1 => Fx::Over,
+                Event::Death => Fx::Death,
+                Event::ExtraLife => Fx::ExtraLife,
+                Event::LevelClear if self.game.boss_stage() => Fx::BossWin,
+                Event::LevelClear => Fx::Clear,
+                Event::Victory => Fx::BossWin,
+                Event::TrapEarned => Fx::TrapReady,
+                Event::TrapDeployed => Fx::TrapSet,
+                Event::TrapKill => Fx::TrapHit,
+                Event::ShieldEarned => Fx::ShieldGot,
+                Event::ShieldUp => Fx::ShieldUp,
+                Event::ShieldBlock => Fx::ShieldBlock,
+                Event::BossHit => Fx::BossHit,
+                Event::GiftShown => Fx::Gift,
+                Event::GiftTaken(levels::Gift::Magnet) => Fx::Magnet,
+                Event::GiftTaken(levels::Gift::Turbo) => Fx::Turbo,
+                Event::GiftTaken(levels::Gift::Freeze) => Fx::Freeze,
+                Event::GiftTaken(levels::Gift::Double) => Fx::Double,
+                Event::GiftOver => Fx::GiftOver,
+                Event::Boost => Fx::Boost,
+                Event::Slide => Fx::Slide,
+                Event::Hidden => Fx::Hide,
+                Event::GateSoon => Fx::GateWarn,
+                Event::GateShut => Fx::GateShut,
+                Event::VentSoon => Fx::VentWarn,
+                Event::VentFire => Fx::VentFire,
+                Event::BossWarn(Boss::Sunny) => Fx::SunnyWarn,
+                Event::BossWarn(Boss::Violet) => Fx::VioletWarn,
+                Event::BossWarn(Boss::Frost) => Fx::FrostWarn,
+                Event::BossWarn(Boss::Shadow) => Fx::ShadowWarn,
+                Event::BossWarn(Boss::Blaze) => Fx::BlazeWarn,
+                Event::BossTrick(Boss::Sunny) => Fx::SunnyGo,
+                Event::BossTrick(Boss::Violet) => Fx::VioletGo,
+                Event::BossTrick(Boss::Frost) => Fx::FrostGo,
+                Event::BossTrick(Boss::Shadow) => Fx::ShadowGo,
+                Event::BossTrick(Boss::Blaze) => Fx::BlazeGo,
+                Event::Frozen => Fx::Frozen,
+            };
+            self.audio.fx(f);
         }
         self.demo.events.clear();
     }
 
-    fn background_loop(&self) -> Loop {
-        if self.screen == Screen::Sounds {
-            return self.sound_now.and_then(|i| jukebox::CUES[i].kind.looped()).unwrap_or(Loop::None);
-        }
+    /// What should be heard right now.
+    fn scene(&self) -> Scene {
         let g = &self.game;
-        if self.screen == Screen::Ending {
-            // the story ballad, then the anthem on the end card
-            return if self.ending_t < story::FINALE_CARD { Loop::Story } else { Loop::Fright };
-        }
-        if self.screen == Screen::Play && !self.paused {
-            if let Phase::Intermission(_) = g.phase {
-                return Loop::Story;
+        match self.screen {
+            Screen::Sounds => match self.sound_now.map(|i| jukebox::CUES[i].kind) {
+                Some(jukebox::Kind::Song(s)) => Scene::song(s, 1.0),
+                Some(jukebox::Kind::Eyes) => Scene { eyes: true, ..Scene::QUIET },
+                _ => Scene::QUIET,
+            },
+            // the story ballad, then the victory song on the end card
+            Screen::Ending => Scene::song(if self.ending_t < story::FINALE_CARD { Song::Story } else { Song::Ending }, 1.0),
+            Screen::Scores | Screen::Entry | Screen::Awards => Scene::song(Song::Scores, 0.9),
+            Screen::Intro | Screen::Title => Scene::song(Song::Title, 1.0),
+            Screen::Help | Screen::Settings | Screen::Worlds => Scene::song(Song::Title, 0.7),
+            Screen::Play => {
+                if let Phase::Intermission(_) = g.phase {
+                    return Scene::song(Song::Story, if self.paused { 0.3 } else { 1.0 });
+                }
+                let song = if g.mode != Mode::Classic {
+                    Song::Random
+                } else if g.last_stage() {
+                    Song::LastBoss
+                } else if g.boss_stage() {
+                    Song::Boss
+                } else {
+                    Song::World(g.world())
+                };
+                // the power music keeps going through the pause after each catch and while
+                // eyes fly home, so it never starts over in the middle of a run
+                let away = g.ghosts.iter().any(|gh| matches!(gh.state, GState::Eyes | GState::Entering));
+                let on = matches!(g.phase, Phase::Playing | Phase::EatPause);
+                let power = on && !self.paused && g.fright_t > 0.0 && (away || g.ghosts.iter().any(|gh| gh.fright));
+                Scene { song: Some(song), level: if !on { 0.0 } else if self.paused { 0.3 } else { 1.0 }, power, eyes: on && !self.paused && away }
             }
         }
-        // the power-pill anthem keeps playing through the pause after each
-        // chaser is eaten and while eyes fly home, so it never restarts mid-run
-        let powered = g.fright_t > 0.0 && g.ghosts.iter().any(|gh| gh.fright || matches!(gh.state, GState::Eyes | GState::Entering));
-        if self.screen == Screen::Play && !self.paused && powered && matches!(g.phase, Phase::Playing | Phase::EatPause) {
-            return Loop::Fright;
-        }
-        if self.screen != Screen::Play || self.paused || g.phase != Phase::Playing {
-            return Loop::None;
-        }
-        if g.ghosts.iter().any(|gh| matches!(gh.state, GState::Eyes | GState::Entering)) {
-            return Loop::Eyes;
-        }
-        let left = g.maze.dots_left() as f32 / g.maze.total_dots.max(1) as f32;
-        let k = if left > 0.6 {
-            0
-        } else if left > 0.35 {
-            1
-        } else if left > 0.15 {
-            2
-        } else {
-            3
-        };
-        Loop::Siren(k)
     }
 
     fn update(&mut self, inp: Input, dt: f32) {
@@ -612,23 +707,20 @@ impl App {
                 let n = achievements::TABS.len();
                 if inp.arrows[2] || inp.arrows[3] {
                     self.awards_tab = (self.awards_tab + 1) % n;
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 }
                 let tapped = inp.tap.and_then(|t| self.awards_buttons.iter().find(|(r, _)| r.contains(t)).map(|(_, i)| *i));
                 if let Some(i) = tapped.filter(|&i| i >= 10) {
                     self.awards_tab = (i - 10).min(n - 1);
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 }
                 if inp.pause || inp.start || tapped == Some(1) {
-                    self.audio.select();
+                    self.audio.fx(Fx::Back);
                     self.screen = Screen::Title;
                     self.title_t = 0.0;
                 }
             }
             Screen::Intro => {
-                if self.intro_t == 0.0 {
-                    self.audio.intro();
-                }
                 self.intro_t += dt;
                 self.step_demo(dt);
                 let any = inp.start || inp.pause || inp.tap.is_some() || inp.menu_up || inp.menu_down || inp.arrows.iter().any(|&a| a) || (self.test.is_none() && get_last_key_pressed().is_some());
@@ -642,27 +734,27 @@ impl App {
                 let n = menus::HELP_TABS.len();
                 if inp.arrows[2] {
                     self.help_tab = (self.help_tab + n - 1) % n;
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 }
                 if inp.arrows[3] || inp.start {
                     self.help_tab = (self.help_tab + 1) % n;
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 }
                 let tapped = inp.tap.and_then(|t| self.help_buttons.iter().find(|(r, _)| r.contains(t)).map(|(_, i)| *i));
                 match tapped {
                     Some(i) if i >= 10 => {
                         self.help_tab = (i - 10).min(n - 1);
-                        self.audio.select();
+                        self.audio.fx(Fx::Move);
                     }
                     Some(1) => {
-                        self.audio.select();
+                        self.audio.fx(Fx::Back);
                         self.screen = Screen::Title;
                         self.title_t = 0.0;
                     }
                     _ => {}
                 }
                 if inp.pause {
-                    self.audio.select();
+                    self.audio.fx(Fx::Back);
                     self.screen = Screen::Title;
                     self.title_t = 0.0;
                 }
@@ -676,7 +768,7 @@ impl App {
                 );
                 if dx != 0 || dy != 0 {
                     self.menu = self.title_move(dx, dy);
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 }
                 let mut chosen = None;
                 if inp.start {
@@ -693,19 +785,19 @@ impl App {
                 match chosen {
                     Some(2) => {
                         self.menu = 2;
-                        self.audio.select();
+                        self.audio.fx(Fx::Ok);
                         self.help_tab = 0;
                         self.screen = Screen::Help;
                     }
                     Some(3) => {
                         self.menu = 3;
-                        self.audio.select();
+                        self.audio.fx(Fx::Ok);
                         self.awards_tab = 0;
                         self.screen = Screen::Awards;
                     }
                     Some(4) => {
                         self.menu = 4;
-                        self.audio.select();
+                        self.audio.fx(Fx::Ok);
                         self.scores_hl = None;
                         self.scores_t = 0.0;
                         self.scores_tab = self.lives_opt;
@@ -713,7 +805,7 @@ impl App {
                     }
                     Some(5) => {
                         self.menu = 5;
-                        self.audio.select();
+                        self.audio.fx(Fx::Ok);
                         self.set_sel = 0;
                         self.screen = Screen::Settings;
                     }
@@ -722,8 +814,16 @@ impl App {
                         if self.test.is_none() {
                             save_hi(self.hi);
                         }
-                        self.audio.stop_all();
+                        self.audio.hush();
                         self.quit = true;
+                    }
+                    Some(0) if self.reached > 0 => {
+                        self.menu = 0;
+                        self.audio.fx(Fx::Ok);
+                        self.world_sel = self.reached;
+                        self.world_btns.clear();
+                        self.world_t = 0.0;
+                        self.screen = Screen::Worlds;
                     }
                     Some(i) => {
                         self.menu = i;
@@ -735,18 +835,19 @@ impl App {
             Screen::Play => {
                 let tapped_pause = inp.tap.map_or(false, |t| self.pause_btn.contains(t));
                 if self.paused {
-                    self.audio.set_loop(Loop::None);
+
                     if inp.pause || tapped_pause {
                         self.paused = false;
+                        self.audio.fx(Fx::Ok);
                         return;
                     }
                     if inp.menu_up {
                         self.pause_sel = (self.pause_sel + 2) % 3;
-                        self.audio.select();
+                        self.audio.fx(Fx::Move);
                     }
                     if inp.menu_down {
                         self.pause_sel = (self.pause_sel + 1) % 3;
-                        self.audio.select();
+                        self.audio.fx(Fx::Move);
                     }
                     let mut chosen = if inp.start { Some(self.pause_sel) } else { None };
                     if let Some(t) = inp.tap {
@@ -757,20 +858,26 @@ impl App {
                         }
                     }
                     match chosen {
-                        Some(0) => self.paused = false,
+                        Some(0) => {
+                            self.paused = false;
+                            self.audio.fx(Fx::Ok);
+                        }
                         Some(1) => {
                             if self.test.is_none() {
                                 save_hi(self.hi);
                             }
-                            let mode = self.game.mode;
-                            self.start_game(mode);
+                            match self.game.mode {
+                                Mode::Classic => self.start_story(self.from_world),
+                                m => self.start_game(m),
+                            }
                         }
                         Some(2) => {
                             if self.test.is_none() {
                                 save_hi(self.hi);
                             }
                             self.paused = false;
-                            self.audio.stop_all();
+                            self.audio.hush();
+                            self.audio.fx(Fx::Back);
                             self.screen = Screen::Title;
                             self.title_t = 0.0;
                         }
@@ -781,8 +888,8 @@ impl App {
                 if inp.pause || tapped_pause {
                     self.paused = true;
                     self.pause_sel = 0;
-                    self.audio.stop_all();
-                    self.audio.set_loop(Loop::None);
+                    self.audio.hush();
+                    self.audio.fx(Fx::Back);
                     return;
                 }
                 if let Phase::Intermission(act) = self.game.phase {
@@ -795,9 +902,9 @@ impl App {
                         for &(ct, kind) in story::cues(act) {
                             if before < ct && before + dt >= ct {
                                 match kind {
-                                    0 => self.audio.eat_ghost(),
-                                    1 => self.audio.select(),
-                                    _ => self.audio.extra(),
+                                    0 => self.audio.fx(Fx::BossHit),
+                                    1 => self.audio.fx(Fx::Gift),
+                                    _ => self.audio.fx(Fx::Award),
                                 }
                             }
                         }
@@ -808,8 +915,8 @@ impl App {
                 }
                 let tapped_new = inp.tap.map_or(false, |t| self.new_maze_btn.contains(t));
                 if (inp.new_maze || tapped_new) && self.game.new_maze() {
-                    self.audio.stop_all();
-                    self.audio.select();
+                    self.audio.hush();
+                    self.audio.fx(Fx::Ok);
                 }
                 let tapped_trap = inp.tap.map_or(false, |t| self.trap_btn.contains(t));
                 if (inp.deploy || tapped_trap) && self.game.phase == Phase::Playing {
@@ -819,11 +926,20 @@ impl App {
                 if (inp.shield || tapped_shield) && self.game.phase == Phase::Playing {
                     self.game.activate_shield();
                 }
+                let power_was = self.game.fright_t;
                 let mut left = dt;
                 while left > 0.0 {
                     let step = left.min(1.0 / 120.0);
                     self.game.update(step);
                     left -= step;
+                }
+                // the last two seconds of a power pill are counted down
+                let f = self.game.fright_t;
+                if f > 0.0 && f < 2.0 && f < power_was && (f / 0.25) as i32 != (power_was / 0.25) as i32 {
+                    self.audio.fx(Fx::Tick);
+                }
+                if hud::on() && gfx::boss_landed() {
+                    self.audio.fx(Fx::BossLand);
                 }
                 let mi = self.board();
                 if self.game.score > self.hi[mi] {
@@ -834,7 +950,7 @@ impl App {
                     self.finish_game();
                 } else if self.game.phase == Phase::Victory {
                     // the final boss is beaten: on to the finale
-                    self.audio.stop_all();
+                    self.audio.hush();
                     self.ending_t = 0.0;
                     self.ending_sel = 0;
                     self.ending_btns.clear();
@@ -847,9 +963,9 @@ impl App {
                 for &(ct, kind) in story::FINALE_CUES.iter() {
                     if before < ct && self.ending_t >= ct {
                         match kind {
-                            0 => self.audio.eat_ghost(),
-                            1 => self.audio.select(),
-                            _ => self.audio.extra(),
+                            0 => self.audio.fx(Fx::BossHit),
+                            1 => self.audio.fx(Fx::Gift),
+                            _ => self.audio.fx(Fx::Award),
                         }
                     }
                 }
@@ -866,7 +982,7 @@ impl App {
                     let want = if inp.arrows[2] { Some(0) } else if inp.arrows[3] { Some(1) } else { None };
                     if let Some(k) = want.filter(|&k| k != self.ending_sel) {
                         self.ending_sel = k;
-                        self.audio.select();
+                        self.audio.fx(Fx::Move);
                     }
                     let tapped_btn = inp.tap.and_then(|t| self.ending_btns.iter().find(|(r, _)| r.contains(t)).map(|(_, k)| *k));
                     let pick = if let Some(k) = tapped_btn {
@@ -880,13 +996,13 @@ impl App {
                     };
                     match pick {
                         Some(0) => {
-                            self.audio.stop_all();
-                            self.audio.select();
+                            self.audio.hush();
+                            self.audio.fx(Fx::Ok);
                             self.game.next_level();
                             self.screen = Screen::Play;
                         }
                         Some(_) => {
-                            self.audio.stop_all();
+                            self.audio.hush();
                             self.finish_game();
                         }
                         None => {}
@@ -896,6 +1012,7 @@ impl App {
             Screen::Entry => self.update_entry(&inp),
             Screen::Sounds => self.update_sounds(&inp, dt),
             Screen::Settings => self.update_settings(&inp),
+            Screen::Worlds => self.update_worlds(&inp, dt),
             Screen::Scores => {
                 self.scores_t += dt;
                 let tapped_back = inp.tap.map_or(false, |t| self.back_btn.contains(t));
@@ -906,16 +1023,16 @@ impl App {
                 if step != 0 || tapped_tab.is_some() {
                     self.scores_tab = tapped_tab.unwrap_or(((self.scores_tab as i32 + step).rem_euclid(n)) as usize);
                     self.scores_t = 0.0;
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 } else if inp.start || inp.pause || tapped_back {
-                    self.audio.select();
+                    self.audio.fx(Fx::Back);
                     self.screen = Screen::Title;
                     self.title_t = 0.0;
                 }
             }
         }
-        let l = self.background_loop();
-        self.audio.set_loop(l);
+        
+        
     }
 
     fn step_demo(&mut self, dt: f32) {
@@ -936,8 +1053,34 @@ impl App {
 
     fn draw(&mut self) {
         clear_background(BLACK);
-        render::background(get_time() as f32);
-        let v = View::fit();
+        if let Some(e) = gfx::engine() {
+            e.begin_frame();
+        }
+        let mut v = View::fit();
+        match gfx::engine() {
+            None => render::background(get_time() as f32),
+            // the menus sit in front of the title's stage, out of focus
+            Some(e) if self.screen != Screen::Play && self.screen != Screen::Ending => {
+                let front = matches!(self.screen, Screen::Title | Screen::Intro);
+                let sweep = if self.screen == Screen::Intro { 1.0 - gfx::world::ease(self.intro_t / menus::INTRO_LEN) } else { 0.0 };
+                gfx::show::title(e, self.title_t + self.intro_t, if front { 0.0 } else { 1.0 }, front, sweep);
+                if front && gfx::show::title_wide() {
+                    // the menu stands on the left, under the name, Nubby on the right
+                    v.ox = screen_width() * 0.035;
+                } else if self.screen == Screen::Title {
+                    // tall screens: the name on top, Nubby, then the menu within thumb reach
+                    v.oy = gfx::show::tall_menu(v.ts);
+                }
+            }
+            _ => {}
+        }
+        // menus settle into place as they open
+        let settle = if hud::on() && !matches!(self.screen, Screen::Play | Screen::Ending | Screen::Intro) { self.curtain.powi(2) * 0.09 } else { 0.0 };
+        if settle > 0.0 {
+            let c = vec3(screen_width() / 2.0, screen_height() / 2.0, 0.0);
+            let m = Mat4::from_translation(c) * Mat4::from_scale(vec3(1.0 - settle, 1.0 - settle, 1.0)) * Mat4::from_translation(-c);
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+        }
         match self.screen {
             Screen::Intro => menus::draw_intro(&v, self.intro_t),
             Screen::Help => {
@@ -948,13 +1091,16 @@ impl App {
                 self.awards_buttons = achievements::draw_screen(&v, &self.ach, self.awards_tab, self.title_t);
             }
             Screen::Title => {
-                render::draw_game(&v, &self.demo, 0, false);
+                if !hud::on() {
+                    render::draw_game(&v, &self.demo, 0, false);
+                }
                 self.draw_title(&v);
             }
             Screen::Entry => self.draw_entry(&v),
             Screen::Scores => self.draw_scores(&v),
             Screen::Sounds => self.draw_sounds(&v),
             Screen::Settings => self.draw_settings(&v),
+            Screen::Worlds => self.world_btns = worlds::draw(&v, self.reached, self.world_sel, self.world_t),
             Screen::Ending => {
                 let (m, opt) = scores::split(self.board());
                 let label = format!("{} MODE - {} LIVES", if m == 0 { "STORY" } else { "RANDOM" }, tables::LIVES_CHOICES[opt]);
@@ -1012,6 +1158,78 @@ impl App {
         } else {
             Rect::new(-10.0, -10.0, 0.0, 0.0)
         };
+        if settle > 0.0 {
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
+        if hud::on() {
+            self.draw_curtain();
+        }
+    }
+
+    /// Put on the graphics this box can run (see pace.rs).
+    fn set_graphics(&self) {
+        match self.pace.step {
+            2 => gfx::set_classic(true),
+            n => {
+                gfx::start(if n == 0 { gfx::auto_quality() } else { gfx::Quality::Lite });
+            }
+        }
+    }
+
+    /// The join between one screen (or level) and the next: dark for a moment, then a band
+    /// of light sweeps across and opens it up.
+    fn draw_curtain(&mut self) {
+        let g = &self.game;
+        let part = match (self.screen, g.phase) {
+            (Screen::Play, Phase::Intermission(a)) => 1000 + a as u32,
+            (Screen::Play, _) => g.level,
+            _ => 0,
+        };
+        let whole = matches!(self.screen, Screen::Play | Screen::Ending) || matches!(self.curtain_for.0, Screen::Play | Screen::Ending);
+        if self.curtain_for != (self.screen, part) {
+            self.curtain_for = (self.screen, part);
+            self.curtain = 1.0;
+            if self.restyle == Restyle::Waiting {
+                self.restyle = Restyle::Now;
+            }
+        }
+        self.curtain = (self.curtain - get_frame_time().min(0.05) / if whole { 0.55 } else { 0.24 }).max(0.0);
+        // a level or a story scene closes just before it's over
+        let shut = match g.phase {
+            _ if self.screen != Screen::Play || self.paused => 0.0,
+            Phase::LevelDone => 1.0 - (tables::LEVEL_DONE_TIME - g.phase_t) / 0.32,
+            Phase::Intermission(a) => 1.0 - (story::duration(a) - g.phase_t) / 0.4,
+            _ => 0.0,
+        }
+        .clamp(0.0, 1.0);
+        let (w, h) = (screen_width(), screen_height());
+        if shut > 0.0 {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.004, 0.004, 0.016, shut * shut * (3.0 - 2.0 * shut)));
+        }
+        let k = self.curtain;
+        if k <= 0.0 {
+            return;
+        }
+        if !whole {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.004, 0.004, 0.02, 0.55 * k * k));
+            return;
+        }
+        // slanted, moving left to right; everything ahead of it is still dark
+        let lean = h * 0.35;
+        let o = 1.0 - k;
+        let x = -lean + (w + lean * 2.0) * (o * o * (3.0 - 2.0 * o));
+        let dark = Color::new(0.004, 0.004, 0.016, 1.0);
+        let slab = |a: f32, b: f32, ca: Color, cb: Color| {
+            let v = |x: f32, y: f32, c: Color| Vertex::new(x, y, 0.0, 0.0, 0.0, c);
+            draw_mesh(&Mesh { vertices: vec![v(a + lean, 0.0, ca), v(b + lean, 0.0, cb), v(b - lean, h, cb), v(a - lean, h, ca)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
+        };
+        let soft = w * 0.16;
+        slab(x, x + soft, Color::new(0.004, 0.004, 0.016, 0.0), dark);
+        slab(x + soft, w + lean * 3.0 + soft, dark, dark);
+        // the light runs along the edge
+        let c = [Color::new(0.25, 0.85, 1.0, 0.0), Color::new(0.55, 0.93, 1.0, 0.55 * k.min(0.5) * 2.0)];
+        slab(x - soft * 0.55, x + soft * 0.10, c[0], c[1]);
+        slab(x + soft * 0.10, x + soft * 0.35, c[1], c[0]);
     }
 
     fn draw_pause_menu(&mut self, v: &View) {
@@ -1111,7 +1329,7 @@ impl App {
             _ => {}
         }
         if changed && !done {
-            self.audio.select();
+            self.audio.fx(Fx::Move);
         }
         if done {
             let e = self.entry.take().unwrap();
@@ -1121,7 +1339,7 @@ impl App {
             self.scores_hl = rank.map(|r| (e.mode, r));
             self.scores_tab = scores::split(e.mode).1;
             self.scores_t = 0.0;
-            self.audio.extra();
+            self.audio.fx(Fx::HighScore);
             self.screen = Screen::Scores;
         }
     }
@@ -1129,6 +1347,10 @@ impl App {
     fn panel_button(&self, r: Rect, label: &str, edge: Color, sel: bool, px: f32) {
         let ts = px * 7.5;
         let pulse = 0.5 + 0.5 * (get_time() as f32 * 4.0).sin();
+        if hud::on() {
+            ui::glass(r, ts, edge, if sel { 0.75 + 0.25 * pulse } else { 0.0 });
+            return font::centered(label, r.x + r.w / 2.0, r.y + r.h / 2.0 - px * 1.2 * 3.5, (px * 1.2).min(r.w * 0.88 / font::text_w(label, 1.0).max(0.1)), WHITE, if sel { 1.0 } else { 0.3 });
+        }
         draw_rectangle(r.x, r.y, r.w, r.h, Color::new(edge.r * 0.16, edge.g * 0.14, edge.b * 0.16, if sel { 0.85 } else { 0.55 }));
         if sel {
             for q in 0..3 {
@@ -1206,11 +1428,68 @@ impl App {
         render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
     }
 
+    fn save_settings(&self) {
+        if NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        if let Some(p) = hiscore_path().map(|p| p.with_file_name("settings.txt")) {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let look = match self.look_picked {
+                Some(c) => format!("look={}\n", if c { "classic" } else { "new" }),
+                None => String::new(),
+            };
+            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\n{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step));
+        }
+    }
+
     /// Step the starting-lives choice (3, 5 or 7) by `step`.
     fn step_lives(&mut self, step: i32) {
         let n = tables::LIVES_CHOICES.len() as i32;
         self.lives_opt = (self.lives_opt as i32 + step).rem_euclid(n) as usize;
-        self.audio.select();
+        self.audio.fx(Fx::Move);
+    }
+
+    fn update_worlds(&mut self, inp: &Input, dt: f32) {
+        self.world_t += dt;
+        let step = (inp.arrows[3] as i32 - inp.arrows[2] as i32, inp.menu_up as i32 - inp.menu_down as i32);
+        if step != (0, 0) {
+            let rects: Vec<Rect> = self.world_btns.iter().map(|b| b.0).collect();
+            if let Some(at) = self.world_btns.iter().position(|b| b.1 == self.world_sel) {
+                if let Some(k) = nav::pick(&rects, at, step) {
+                    self.world_sel = self.world_btns[k].1;
+                    self.audio.fx(Fx::Move);
+                }
+            }
+        }
+        let tapped = inp.tap.and_then(|t| self.world_btns.iter().find(|(r, _)| r.contains(t)).map(|b| b.1));
+        if let Some(i) = tapped {
+            self.world_sel = i;
+        }
+        if inp.pause || ((inp.start || tapped.is_some()) && self.world_sel == worlds::BACK) {
+            self.audio.fx(Fx::Back);
+            self.screen = Screen::Title;
+            self.title_t = 0.0;
+        } else if inp.start || tapped.is_some() {
+            if self.world_sel <= self.reached {
+                self.start_story(self.world_sel);
+            } else {
+                self.audio.fx(Fx::Deny);
+            }
+        }
+    }
+
+    /// Start Story Mode at the first level of a world.
+    fn start_story(&mut self, world: usize) {
+        self.start_game(Mode::Classic);
+        self.from_world = world;
+        if world > 0 {
+            self.game.start_at(worlds::first_level(world));
+            self.game.first_ready = true;
+            self.audio.hush();
+            self.handle_events();
+        }
     }
 
     fn update_settings(&mut self, inp: &Input) {
@@ -1244,7 +1523,7 @@ impl App {
             if let Some(at) = ids.iter().position(|&i| i == self.set_sel) {
                 if let Some(k) = nav::pick(&rects, at, step) {
                     self.set_sel = ids[k];
-                    self.audio.select();
+                    self.audio.fx(Fx::Move);
                 }
             }
         }
@@ -1267,35 +1546,51 @@ impl App {
             Some(i) if i >= 10 => {
                 self.set_sel = 0;
                 self.lives_opt = (i - 10).min(tables::LIVES_CHOICES.len() - 1);
-                self.audio.select();
+                self.audio.fx(Fx::Move);
             }
             Some(0) => self.step_lives(1),
             Some(1) => {
                 self.set_sel = 1;
                 self.audio.toggle_mute();
-                self.audio.select();
+                self.audio.fx(Fx::Ok);
             }
             Some(2) => {
                 self.set_sel = 2;
                 self.open_sounds();
             }
+            // 100, 75, 50, 25%, off, and round again
+            Some(i @ (7 | 8)) => {
+                self.set_sel = i;
+                let v = if i == 7 { &mut self.audio.music } else { &mut self.audio.effects };
+                *v = (*v + 4) % 5;
+                self.audio.muted = false;
+                self.audio.fx(Fx::Ok);
+                self.save_settings();
+            }
             Some(3) => {
-                self.audio.stop_all();
-                self.audio.select();
+                self.audio.hush();
+                self.audio.fx(Fx::Back);
                 self.screen = Screen::Title;
                 self.title_t = 0.0;
             }
             Some(4) => {
                 self.set_sel = 4;
                 self.show_fps = !self.show_fps;
-                save_show_fps(self.show_fps);
-                self.audio.select();
+                self.save_settings();
+                self.audio.fx(Fx::Ok);
+            }
+            Some(6) => {
+                self.set_sel = 6;
+                gfx::set_classic(hud::on());
+                self.look_picked = Some(!hud::on());
+                self.save_settings();
+                self.audio.fx(Fx::Ok);
             }
             Some(5) => {
                 self.set_sel = 5;
                 self.upd_open = true;
                 self.upd_sel = usize::MAX;
-                self.audio.select();
+                self.audio.fx(Fx::Ok);
                 // opening the card checks straight away (unless something is already running)
                 if !self.updater.busy() {
                     self.updater.check();
@@ -1342,10 +1637,10 @@ impl App {
         // the buttons sit in one row along the foot: left / right move, stopping at the ends
         if inp.arrows[2] && self.upd_sel > 0 {
             self.upd_sel -= 1;
-            self.audio.select();
+            self.audio.fx(Fx::Move);
         } else if inp.arrows[3] && self.upd_sel + 1 < btns.len() {
             self.upd_sel += 1;
-            self.audio.select();
+            self.audio.fx(Fx::Move);
         }
         let mut act = if inp.start { Some(btns[self.upd_sel].0) } else { None };
         if inp.pause {
@@ -1361,7 +1656,7 @@ impl App {
                 self.updater.cancel();
                 self.updater.dismiss();
                 self.upd_open = false;
-                self.audio.select();
+                self.audio.fx(Fx::Back);
             }
             Some(31) => self.updater.install(),
             Some(32) => update::open_page(&update::release_page()),
@@ -1527,7 +1822,7 @@ impl App {
         let c = v.row(14.0, 10.5);
         font::centered("3 IS THE DEFAULT EVERY TIME THE GAME OPENS", c.x, c.y, px * 0.62, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
 
-        // sound on/off, sound test, back
+        // how loud the band and the effects are, sound on/off, sound test, back
         let snd = if self.audio.muted { "SOUND: OFF" } else { "SOUND: ON" };
         let fps = if self.show_fps { "FPS: ON" } else { "FPS: OFF" };
         let upd = match &self.updater.newer {
@@ -1535,15 +1830,24 @@ impl App {
             None => "UPDATES",
         };
         let blue = Color::new(0.55, 0.7, 1.0, 1.0);
+        let pct = |n: u8| if n == 0 { "OFF".to_string() } else { format!("{}%", n as u32 * 25) };
+        let (music, effects) = (format!("MUSIC: {}", pct(self.audio.music)), format!("EFFECTS: {}", pct(self.audio.effects)));
         // (label, id, edge colour, x and width in tiles, row)
         let rows = [
-            (snd, 1usize, gold, 3.0, 22.0, 12.4),
-            ("SOUND TEST", 2, mint, 3.0, 22.0, 15.4),
+            (music.as_str(), 7usize, gold, 3.0, 10.6, 12.4),
+            (effects.as_str(), 8, gold, 14.4, 10.6, 12.4),
+            (snd, 1, mint, 3.0, 10.6, 15.4),
+            ("SOUND TEST", 2, mint, 14.4, 10.6, 15.4),
             (fps, 4, blue, 3.0, 10.6, 19.2),
             (upd, 5, if self.updater.newer.is_some() { mint } else { blue }, 14.4, 10.6, 19.2),
-            ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 9.0, 10.0, 22.6),
+            (if hud::on() { "LOOK: NEW" } else { "LOOK: CLASSIC" }, 6, Color::new(1.0, 0.5, 0.75, 1.0), 3.0, 22.0, 22.2),
+            ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 9.0, 10.0, 25.4),
         ];
         for (label, id, edge, x, w, row) in rows {
+            // (a box that can't run the new look isn't offered it)
+            if id == 6 && self.pace.step == 2 {
+                continue;
+            }
             let top = v.row(x, row);
             let r = Rect::new(top.x, top.y, ts * w, ts * 2.5);
             self.panel_button(r, label, edge, self.set_sel == id && !self.upd_open, px);
@@ -1551,7 +1855,7 @@ impl App {
         }
         let c = v.row(14.0, 18.2);
         font::centered(&format!("HEAR EVERY SOUND IN THE GAME  -  VERSION {}", update::CURRENT), c.x, c.y, px * 0.6, dim, 0.0);
-        let hp = v.row(14.0, 27.2);
+        let hp = v.row(14.0, 29.8);
         render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
         if self.upd_open {
             self.draw_update_card(v);
@@ -1559,8 +1863,8 @@ impl App {
     }
 
     fn open_sounds(&mut self) {
-        self.audio.stop_all();
-        self.audio.select();
+        self.audio.hush();
+        self.audio.fx(Fx::Ok);
         self.sound_now = None;
         self.sound_t = 0.0;
         self.screen = Screen::Sounds;
@@ -1570,18 +1874,18 @@ impl App {
     fn play_cue(&mut self, i: usize) {
         let kind = jukebox::CUES[i].kind;
         self.sound_sel = i;
-        if self.sound_now == Some(i) && kind.looped().is_some() {
+        if self.sound_now == Some(i) && kind.looped() {
             self.stop_cue();
             return;
         }
-        self.audio.stop_all();
+        self.audio.hush();
         self.sound_now = Some(i);
         self.sound_t = 0.0;
         jukebox::play(&mut self.audio, kind);
     }
 
     fn stop_cue(&mut self) {
-        self.audio.stop_all();
+        self.audio.hush();
         self.sound_now = None;
     }
 
@@ -1594,6 +1898,7 @@ impl App {
             if let Some(at) = self.sound_buttons.iter().position(|b| b.1 == self.sound_sel) {
                 if let Some(k) = nav::pick(&rects, at, step) {
                     self.sound_sel = self.sound_buttons[k].1;
+                    self.audio.fx(Fx::Move);
                 }
             }
         }
@@ -1613,14 +1918,14 @@ impl App {
             Some(102) => {
                 self.stop_cue();
                 self.audio.toggle_mute();
-                self.audio.select();
+                self.audio.fx(Fx::Ok);
             }
             Some(i) => pick = Some(i),
             None => {}
         }
         if back {
             self.stop_cue();
-            self.audio.select();
+            self.audio.fx(Fx::Back);
             self.screen = Screen::Settings;
             self.set_sel = 2;
             return;
@@ -1686,58 +1991,38 @@ impl App {
             draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.07, Color::new(edge.r, edge.g, edge.b, if sel || playing { 1.0 } else { 0.4 }));
         };
 
-        // the rock-anthem set: full-width rows with a short note and the length
-        let c = v.row(14.0, 3.35);
-        font::centered("POWER PILL SOUNDS", c.x, c.y, px * 1.05, gold, 0.8);
-        for i in 0..jukebox::ANTHEM_COUNT {
-            let cue = &jukebox::CUES[i];
-            let top = v.row(3.0, 4.5 + i as f32 * 1.85);
-            let r = Rect::new(top.x, top.y, ts * 22.0, ts * 1.65);
-            let sel = self.sound_sel == i;
-            let playing = self.sound_now == Some(i);
-            let edge = if cue.kind == jukebox::Kind::Award { gold } else { Color::new(1.0, 0.6, 0.3, 1.0) };
-            row_box(r, edge, sel, playing);
-            icon(r.x + ts * 1.0, r.y + r.h / 2.0, ts * 0.62, playing, cue.kind.looped().is_some(), edge);
-            font::glow_text(cue.name, r.x + ts * 2.1, r.y + ts * 0.16, px * 0.8, if sel || playing { WHITE } else { Color::new(0.9, 0.9, 1.0, 1.0) }, if playing { 1.0 } else { 0.0 });
-            font::glow_text(cue.note, r.x + ts * 2.1, r.y + ts * 1.1, px * 0.48, Color::new(edge.r, edge.g, edge.b, 0.9), 0.0);
-            let len = match cue.kind.looped() {
-                Some(_) => "LOOP".to_string(),
-                None => format!("{:.1} S", cue.kind.secs(&self.audio)),
-            };
-            let lp = px * 0.75;
-            font::glow_text(&len, r.x + r.w - ts * 0.6 - font::text_w(&len, lp), r.y + (r.h - lp * 7.0) / 2.0, lp, Color::new(0.8, 0.82, 0.95, 0.85), 0.0);
-            if playing {
-                // progress bar along the bottom edge
-                let f = if cue.kind.looped().is_some() { 0.5 + 0.5 * (t * 2.3).sin() } else { (self.sound_t / cue.kind.secs(&self.audio)).min(1.0) };
-                draw_rectangle(r.x + ts * 0.05, r.y + r.h - ts * 0.12, (r.w - ts * 0.1) * f, ts * 0.08, edge);
+        // the songs in two columns, then the effects in three
+        let cell = |k: usize| -> (f32, f32, f32, f32, usize) {
+            if k < jukebox::SONGS {
+                let half = jukebox::SONGS / 2;
+                (3.0 + (k / half) as f32 * 11.25, 4.4 + (k % half) as f32 * 1.62, 10.75, 1.42, half)
+            } else {
+                let k = k - jukebox::SONGS;
+                let rows = (jukebox::CUES.len() - jukebox::SONGS + 2) / 3;
+                (3.0 + (k / rows) as f32 * 7.5, 17.15 + (k % rows) as f32 * 1.24, 7.0, 1.10, rows)
             }
-            self.sound_buttons.push((r, i));
-        }
-
-        // the game sounds: two columns
+        };
+        let c = v.row(14.0, 3.2);
+        font::centered("MUSIC", c.x, c.y + ts * 0.12, px * 0.9, gold, 0.8);
         let c = v.row(14.0, 15.95);
-        font::centered("GAME SOUNDS", c.x, c.y, px * 1.05, sky, 0.8);
-        let a = jukebox::ANTHEM_COUNT;
-        let half = (jukebox::CUES.len() - a) / 2;
-        for j in 0..jukebox::CUES.len() - a {
-            let i = a + j;
-            let cue = &jukebox::CUES[i];
-            let (col, row) = (j / half, j % half);
-            let top = v.row(3.0 + col as f32 * 11.25, 17.0 + row as f32 * 1.8);
-            let r = Rect::new(top.x, top.y, ts * 10.75, ts * 1.5);
+        font::centered("SOUND EFFECTS", c.x, c.y, px * 1.05, sky, 0.8);
+        let orange = Color::new(1.0, 0.6, 0.3, 1.0);
+        for (i, cue) in jukebox::CUES.iter().enumerate() {
+            let music = i < jukebox::SONGS;
+            let (x, y, w, h, _) = cell(i);
+            let top = v.row(x, y);
+            let r = Rect::new(top.x, top.y, ts * w, ts * h);
             let sel = self.sound_sel == i;
             let playing = self.sound_now == Some(i);
-            row_box(r, sky, sel, playing);
-            icon(r.x + ts * 0.9, r.y + r.h / 2.0, ts * 0.55, playing, cue.kind.looped().is_some(), sky);
-            let np = px * 0.72;
-            font::glow_text(cue.name, r.x + ts * 1.75, r.y + (r.h - np * 7.0) / 2.0, np, if sel || playing { WHITE } else { Color::new(0.88, 0.9, 1.0, 1.0) }, if playing { 1.0 } else { 0.0 });
-            if cue.kind.looped().is_some() {
-                let lp = px * 0.42;
-                font::glow_text("LOOP", r.x + r.w - ts * 0.3 - font::text_w("LOOP", lp), r.y + r.h - ts * 0.3 - lp * 7.0, lp, Color::new(sky.r, sky.g, sky.b, 0.8), 0.0);
-            }
+            let edge = if music { orange } else { sky };
+            row_box(r, edge, sel, playing);
+            let ir = ts * if music { 0.50 } else { 0.38 };
+            icon(r.x + ir * 1.5, r.y + r.h / 2.0, ir, playing, cue.kind.looped(), edge);
+            let np = (px * if music { 0.78 } else { 0.62 }).min((r.w - ir * 3.4) / font::text_w(cue.name, 1.0).max(1.0));
+            font::glow_text(cue.name, r.x + ir * 2.9, r.y + (r.h - np * 7.0) / 2.0, np, if sel || playing { WHITE } else { Color::new(0.88, 0.9, 1.0, 1.0) }, if playing { 1.0 } else { 0.0 });
             if playing {
-                let f = if cue.kind.looped().is_some() { 0.5 + 0.5 * (t * 2.3).sin() } else { (self.sound_t / cue.kind.secs(&self.audio)).min(1.0) };
-                draw_rectangle(r.x + ts * 0.05, r.y + r.h - ts * 0.12, (r.w - ts * 0.1) * f, ts * 0.08, sky);
+                let f = if cue.kind.looped() { 0.5 + 0.5 * (t * 2.3).sin() } else { (self.sound_t / cue.kind.secs(&self.audio)).min(1.0) };
+                draw_rectangle(r.x + ts * 0.05, r.y + r.h - ts * 0.10, (r.w - ts * 0.1) * f, ts * 0.07, edge);
             }
             self.sound_buttons.push((r, i));
         }
@@ -1823,8 +2108,8 @@ impl App {
                         // Classic: one past the boss stage means the game was won
                         let lv = if mi == 0 && e.level > tables::BOSS_LEVEL {
                             "WIN".to_string()
-                        } else if mi == 0 && e.level == tables::BOSS_LEVEL {
-                            "BOSS".to_string()
+                        } else if mi == 0 {
+                            levels::name(e.level)
                         } else {
                             format!("LV {}", e.level)
                         };
@@ -1849,24 +2134,32 @@ impl App {
     fn draw_title(&mut self, v: &View) {
         let sw = screen_width();
         let sh = screen_height();
-        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.01, 0.01, 0.04, 0.86));
         let ts = v.ts;
         let px = ts / 7.5;
         let t = self.title_t;
         let pulse = 0.5 + 0.5 * (t * 4.0).sin();
+        let deep = hud::on();
+        if !deep {
+            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.01, 0.01, 0.04, 0.86));
+        }
 
         // logo
-        let big = px * 3.2;
-        let cx = v.row(14.0, 0.0).x;
-        render::glow(cx, v.row(0.0, 5.4).y, ts * 8.0, Color::new(0.2, 0.9, 0.7, 0.06));
-        let hue = (t * 0.8).sin() * 0.5 + 0.5;
-        let neon = Color::new(0.45 + 0.2 * hue, 0.98, 0.80, 1.0);
-        font::centered("NUBBY", cx, v.row(0.0, 2.4).y, big, neon, 1.6);
-        font::centered("NIBBLES", cx, v.row(0.0, 5.8).y, big, Color::new(1.0, 0.82, 0.22, 1.0), 1.6);
-        font::centered("A NEON MAZE CHASE", cx, v.row(0.0, 9.6).y, px * 0.9, Color::new(0.75, 0.8, 1.0, 0.8), 0.3);
+        if !deep {
+            let big = px * 3.2;
+            let cx = v.row(14.0, 0.0).x;
+            render::glow(cx, v.row(0.0, 5.4).y, ts * 8.0, Color::new(0.2, 0.9, 0.7, 0.06));
+            let hue = (t * 0.8).sin() * 0.5 + 0.5;
+            let neon = Color::new(0.45 + 0.2 * hue, 0.98, 0.80, 1.0);
+            font::centered("NUBBY", cx, v.row(0.0, 2.4).y, big, neon, 1.6);
+            font::centered("NIBBLES", cx, v.row(0.0, 5.8).y, big, Color::new(1.0, 0.82, 0.22, 1.0), 1.6);
+            font::centered("A NEON MAZE CHASE", cx, v.row(0.0, 9.6).y, px * 0.9, Color::new(0.75, 0.8, 1.0, 0.8), 0.3);
+        }
 
         self.buttons.clear();
         let card = |r: Rect, edge: Color, sel: bool| {
+            if deep {
+                return ui::glass(r, ts, edge, if sel { 0.75 + 0.25 * pulse } else { 0.0 });
+            }
             draw_rectangle(r.x, r.y, r.w, r.h, Color::new(edge.r * 0.15, edge.g * 0.14, edge.b * 0.2, if sel { 0.88 } else { 0.5 }));
             if sel {
                 for k in 0..3 {
@@ -1933,7 +2226,12 @@ impl App {
         }
 
         // best scores, kept quiet at the bottom
-        let c = v.row(14.0, 33.2);
+        if deep && !gfx::show::title_wide() {
+            // (the floor's far edge is in the dark)
+            let h = screen_height();
+            ui::rounded(Rect::new(0.0, h * 0.90, screen_width(), h * 0.10), 0.0, Color::new(0.004, 0.004, 0.02, 0.0), Color::new(0.004, 0.004, 0.02, 1.0));
+        }
+        let c = v.row(14.0, if deep && !gfx::show::title_wide() { 27.3 } else { 33.2 });
         let hs = format!(
             "BEST WITH {} LIVES  STORY {}  RANDOM {}",
             tables::LIVES_CHOICES[self.lives_opt],
@@ -1988,7 +2286,7 @@ fn maze_report() -> (bool, String) {
         min_d = min_d.min(m.total_dots);
         max_d = max_d.max(m.total_dots);
     }
-    let classic_ok = maze::CLASSIC_SEEDS.iter().all(|&s| {
+    let classic_ok = levels::SEEDS.iter().all(|&s| {
         let m = maze::generate(s);
         maze::validate(&m) && maze::edges_tidy(&m) && m.carved
     });
@@ -2106,7 +2404,7 @@ fn new_maze_check(app: &mut App) -> (&'static str, bool, String) {
 
 /// Extra lives come every 10,000 points, and achievements unlock from game
 /// events, pop up during play and open from the title.
-/// Final boss and ending: level 20 leads to the boss stage (not a 21st level),
+/// Final boss and ending: level 5-4 leads to Blaze's stage,
 /// power pills frighten there, each catch is a hit, running out of pills or
 /// dots never ends or stalls the stage, the third hit wins, and the finale
 /// leads to initials on the right board (listed as WIN) and back to the title.
@@ -2138,7 +2436,7 @@ fn boss_steps(app: &mut App) -> (&'static str, bool, String) {
     dg.next_level();
     let no_boss = !rg.boss_stage() && rg.boss_hp == 0 && !dg.boss_stage() && dg.boss_hp == 0;
 
-    // level 20 cleared -> the boss stage
+    // 5-4 cleared -> the last boss
     app.lives_opt = 0;
     app.start_game(Mode::Classic);
     app.game.level = tables::FINAL_LEVEL;
@@ -2190,7 +2488,10 @@ fn boss_steps(app: &mut App) -> (&'static str, bool, String) {
     g.update(one);
     let dots_back = g.maze.dots_left() > 100 && g.phase == Phase::Playing;
     hit(g);
-    let hit2 = g.boss_hp == 1;
+    let hit2 = g.boss_hp == tables::BOSS_HITS - 2;
+    while g.boss_hp > 1 {
+        hit(g);
+    }
     hit(g);
     let beaten = g.boss_hp == 0 && g.phase == Phase::LevelDone && g.events.contains(&Event::LevelClear);
     // through the app: the finale, then initials on the 3-lives Classic board
@@ -2237,7 +2538,7 @@ fn boss_steps(app: &mut App) -> (&'static str, bool, String) {
         "boss",
         ok,
         format!(
-            "no boss in Random or the demo {}; clearing level 20 opens the FINAL BOSS stage with 3 hits {}; power pills frighten there {}; 1st catch of Blaze is a hit {}; pills come back {:.1} s after the last {}; eating every dot refills them instead of ending {}; 2nd hit {}; 3rd hit beats him and clears {}; the finale plays {}; it ignores Enter for the first moment {}; Enter skips to the end card {}; CONTINUE plays on from level 22 with score and lives kept {}; when the lives run out, initials for the Story 3-lives board {}; listed as WIN {}; back to the title {}; END GAME is picked with the arrows {}; it ends the run {}; back to the title {}",
+            "no boss in Random or the demo {}; clearing 5-4 opens the last boss, Blaze, with 4 hits {}; power pills frighten there {}; 1st catch of Blaze is a hit {}; pills come back {:.1} s after the last {}; eating every dot refills them instead of ending {}; 2nd hit {}; the last hit beats him and clears {}; the finale plays {}; it ignores Enter for the first moment {}; Enter skips to the end card {}; CONTINUE plays on after the story with score and lives kept {}; when the lives run out, initials for the Story 3-lives board {}; listed as WIN {}; back to the title {}; END GAME is picked with the arrows {}; it ends the run {}; back to the title {}",
             no_boss, reached, fright, hit1, pill_secs, pills_back, dots_back, hit2, beaten, ending, grace, skipped, continued, to_entry, listed, home, sel_end, ended, home2
         ),
     )
@@ -2372,13 +2673,19 @@ fn intro_help_check(app: &mut App) -> (&'static str, bool, String) {
     let right = Input { arrows: [false, false, false, true], ..Input::default() };
     let left = Input { arrows: [false, false, true, false], ..Input::default() };
     app.update(right, step);
-    let p2 = app.help_tab == 1;
-    app.update(right, step);
-    let p3 = app.help_tab == 2;
+    let tabs = menus::HELP_TABS.len();
+    let mut p2 = app.help_tab == 1;
+    for k in 2..tabs {
+        app.draw();
+        app.update(right, step);
+        p2 &= app.help_tab == k;
+    }
+    let p3 = p2 && app.help_tab == tabs - 1;
+    app.draw();
     app.update(right, step);
     let wrap = app.help_tab == 0;
     app.update(left, step);
-    let back_wrap = app.help_tab == 2;
+    let back_wrap = app.help_tab == tabs - 1;
     app.update(Input { pause: true, ..Input::default() }, step);
     let back = app.screen == Screen::Title;
     app.screen = saved.0;
@@ -2388,7 +2695,7 @@ fn intro_help_check(app: &mut App) -> (&'static str, bool, String) {
         "intro-help",
         ok,
         format!(
-            "intro shows on launch {}; runs {:.1}s then the title appears {}; a key skips it {}; title HOW TO PLAY opens on CONTROLS {}; right turns to CHARACTERS {} then POWER-UPS {}, wraps {} and left wraps back {}; Esc returns to the title {}",
+            "intro shows on launch {}; runs {:.1}s then the title appears {}; a key skips it {}; title HOW TO PLAY opens on CONTROLS {}; right turns through all five pages {} to BOSSES {}, wraps {} and left wraps back {}; Esc returns to the title {}",
             shown, menus::INTRO_LEN, ends, skipped, opened, p2, p3, wrap, back_wrap, back
         ),
     )
@@ -2411,7 +2718,6 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     app.update(enter, 1.0 / 60.0);
     let settings = app.screen == Screen::Settings;
     // starting lives: 3 by default, right steps to 5 then 7, a new game starts with that many
-    let rock_only = audio::THEMES == ["ROCK"];
     let right = Input { arrows: [false, false, false, true], ..Input::default() };
     let default3 = app.lives_opt == 0 && tables::LIVES_CHOICES[app.lives_opt] == 3 && app.set_sel == 0;
     app.update(right, 1.0 / 60.0);
@@ -2427,33 +2733,46 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     app.screen = Screen::Settings;
     app.update(right, 1.0 / 60.0);
     let wrap3 = app.lives_opt == 0;
-    // below the lives row the highlight goes where the arrow points: SOUND ON is
-    // full width (right stays), FPS and UPDATES share a row, BACK is under them
+    // below the lives row the highlight goes where the arrow points: MUSIC and EFFECTS,
+    // SOUND ON and SOUND TEST, FPS and UPDATES share rows, then LOOK, with BACK under them
     let up = Input { menu_up: true, ..Input::default() };
     let left = Input { arrows: [false, false, true, false], ..Input::default() };
     let mut walk = Vec::new();
-    for i in [down, right, down, down, right, down, up, left, up] {
+    for i in [down, right, left, down, right, down, left, down, down, up, up, up, right] {
         app.draw();
         app.update(i, 1.0 / 60.0);
         walk.push(app.set_sel);
     }
-    // sound on, (stays), sound test, fps, updates, back, fps, (stays), sound test
-    let side_down = walk == vec![1, 1, 2, 4, 5, 3, 4, 4, 2] && app.lives_opt == 0;
-    let side_up = side_down;
+    let side_down = walk == vec![7, 8, 7, 1, 2, 5, 4, 6, 3, 6, 4, 1, 2] && app.lives_opt == 0;
     if !side_down {
         eprintln!("settings walk {walk:?}");
     }
-    let lives_ok = default3 && five && seven && game7 && wrap3 && side_down && side_up;
+    // MUSIC steps down a quarter at a time, to off, and round again
+    let mut steps = Vec::new();
+    app.set_sel = 7;
+    for _ in 0..5 {
+        app.update(enter, 1.0 / 60.0);
+        steps.push(app.audio.music);
+    }
+    let volume = steps == vec![3, 2, 1, 0, 4] && app.audio.effects == 4;
+    app.audio.muted = muted;
+    app.set_sel = 2;
+    let lives_ok = default3 && five && seven && game7 && wrap3 && side_down;
     app.update(enter, 1.0 / 60.0);
     let opened = app.screen == Screen::Sounds;
+    app.sound_sel = 0;
     app.update(enter, 1.0 / 60.0);
-    let hit = app.sound_now == Some(0);
+    let song = app.sound_now == Some(0) && app.scene().song == Some(Song::Title);
+    app.update(enter, 1.0 / 60.0);
+    let stopped = app.sound_now.is_none() && app.scene() == Scene::QUIET;
     app.draw();
-    app.update(down, 1.0 / 60.0);
+    // down from the last song in the first column to the effects
+    for _ in 0..jukebox::SONGS / 2 {
+        app.update(down, 1.0 / 60.0);
+    }
     app.update(enter, 1.0 / 60.0);
-    let anthem = app.sound_now == Some(1) && app.background_loop() == Loop::Fright;
-    app.update(enter, 1.0 / 60.0);
-    let stopped = app.sound_now.is_none() && app.background_loop() == Loop::None;
+    let hit = app.sound_now == Some(jukebox::SONGS);
+    app.stop_cue();
     let listed = jukebox::CUES.len();
     app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
     let back_settings = app.screen == Screen::Settings;
@@ -2461,13 +2780,13 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     let back = back_settings && app.screen == Screen::Title;
     app.screen = saved.0;
     app.menu = saved.1;
-    let ok = settings && rock_only && lives_ok && opened && hit && anthem && stopped && back && listed == 18;
+    let ok = settings && lives_ok && volume && opened && hit && song && stopped && back && listed == 41;
     (
         "sound-test",
         ok,
         format!(
-            "title SETTINGS opens {}; rock sounds only, no theme picker {}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {}; SOUND TEST opens {}; {} sounds listed; Enter plays the power-pill sound {}; power music loop starts {} and stops when chosen again {}; Esc steps back to settings then the title {}",
-            settings, rock_only, lives_ok, opened, listed, hit, anthem, stopped, back
+            "title SETTINGS opens {}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {}; MUSIC steps 75, 50, 25, OFF, 100% {}; SOUND TEST opens {}; {} songs and sounds listed; Enter plays the title song {} and stops it when chosen again {}; down reaches the effects and Enter plays one {}; Esc steps back to settings then the title {}",
+            settings, lives_ok, volume, opened, listed, song, stopped, hit, back
         ),
     )
 }
@@ -2551,10 +2870,10 @@ fn finish_self_test(app: &App) {
     let c1 = cg.maze.seed;
     cg.next_level();
     let c2 = cg.maze.seed;
-    // story acts: after Classic levels 2, 5, 9, 13, 17 only
+    // story acts: after level 2 and after each of the first four bosses
     let mut story_ok = true;
     let mut seen = Vec::new();
-    for lv in 1..=20u32 {
+    for lv in 1..=24u32 {
         let mut sg = Game::new(Mode::Classic, 7, false);
         sg.level = lv;
         sg.phase = Phase::LevelDone;
@@ -2568,7 +2887,7 @@ fn finish_self_test(app: &App) {
             story_ok &= sg.level == lv + 1 && sg.phase == Phase::Ready;
         }
     }
-    story_ok &= seen == vec![2, 5, 9, 13, 17];
+    story_ok &= seen == vec![2, 5, 10, 15, 20];
     let mut rg2 = Game::new(Mode::Random, 7, false);
     rg2.level = 2;
     rg2.phase = Phase::LevelDone;
@@ -2723,12 +3042,12 @@ fn finish_self_test(app: &App) {
     let held = (fg.fright_t - after_catch).abs() < 1e-4 && fg.phase == Phase::EatPause;
     let bonus_ok = (after_catch - (1.0 - 1.0 / 120.0 + tables::CATCH_BONUS)).abs() < 0.02;
     let (s1t, s9t) = (tables::spec(1), tables::spec(9));
-    let table_ok = s1t.fright_time == 6.0 && s1t.flashes == 5 && s9t.fright_time == 1.0 && s9t.flashes == 3 && tables::spec(17).fright_time == 0.0;
+    let table_ok = s1t.fright_time == 7.0 && s1t.flashes == 5 && (5.5..6.0).contains(&s9t.fright_time) && (tables::spec(25).fright_time - 3.0).abs() < 0.01 && tables::spec(60).fright_time == 1.5;
     let (elo, eavg, ehi) = game::eyes_return_times(Mode::Classic, 1);
     let eyes_ok = ehi < 8.0 && elo > 0.0;
     let timing_ok = held && bonus_ok && table_ok && eyes_ok;
     let timing_detail = format!(
-        "pill lasts 6s on level 1 (5 flashes), 1s on level 9 (3 flashes), none on 17: {}; timer frozen during catch pause: {}; catch adds {:.1}s (1.0s pill left {:.2}s after a catch): {}; eaten chaser back in the maze after {:.1}s fastest, {:.1}s average, {:.1}s slowest",
+        "pill lasts 7s on level 1, a little less every level, 3s at the end of the story, never under 1.5s: {}; timer frozen during catch pause: {}; catch adds {:.1}s (1.0s pill left {:.2}s after a catch): {}; eaten chaser back in the maze after {:.1}s fastest, {:.1}s average, {:.1}s slowest",
         table_ok, held, tables::CATCH_BONUS, after_catch, bonus_ok, elo, eavg, ehi
     );
     let steps = vec![
@@ -2739,7 +3058,7 @@ fn finish_self_test(app: &App) {
         ("hud", t.hud_frames > 30, format!("score, high score, mode, level, lives and bonus row drawn on {} frames", t.hud_frames)),
         ("chasers", chasers_out >= 2, format!("{} of 4 chasers left the pen and roam the maze", chasers_out)),
         ("mazes", maze_ok, maze_detail),
-        ("sound", app.audio.per_theme() == vec![23] && all_four_ok, format!("{} synthesised sounds loaded, {:?} in the rock sound set: chomp pair, 4 background loops, power-pill sound, power music, 3 rising chaser hits, all-four award, eyes, belt, trap strike, death, extra life, game start, select, level clear, story theme, shield up, shield block; all four chasers on one pill gave {} chaser cues, combo {}, champion notice {}; muted during the test", app.audio.loaded(), app.audio.per_theme(), hits, ag.combo, champ)),
+        ("sound", app.audio.settled() && app.audio.loaded() == 57 && all_four_ok, format!("{} effects unpacked and in the mixer; all four chasers on one pill gave {} chaser cues, combo {}, champion notice {}; muted during the test", app.audio.loaded(), hits, ag.combo, champ)),
         ("story", story_ok, story_detail),
         ("traps", trap_ok, trap_detail),
         ("shield", shield_ok, shield_detail),
@@ -2766,10 +3085,10 @@ fn finish_self_test(app: &App) {
             let belt_ok = wrapped == runs && bounds && never_in_tunnel && min_after >= 1.5;
             (
                 "modes",
-                s1 != s2 && c1 == c2 && belt_ok,
+                s1 != s2 && c1 != c2 && belt_ok,
                 format!(
-                    "random mode level 1->2 maze changed: {}; classic levels 1-2 share maze: {}; belts through a tunnel to the far side {}/{} {}, kept in bounds {}, never removed inside a tunnel {}, shortest roam after the tunnel {:.1}s",
-                    s1 != s2, c1 == c2, wrapped, runs, belt_ok, bounds, never_in_tunnel, min_after
+                    "random mode level 1->2 maze changed: {}; story levels 1 and 2 have different mazes: {}; belts through a tunnel to the far side {}/{} {}, kept in bounds {}, never removed inside a tunnel {}, shortest roam after the tunnel {:.1}s",
+                    s1 != s2, c1 != c2, wrapped, runs, belt_ok, bounds, never_in_tunnel, min_after
                 ),
             )
         },
@@ -2809,6 +3128,20 @@ fn main() {
     macroquad::Window::from_config(c, game_main());
 }
 
+/// The loading screen: the name, and a bar.
+fn splash(k: f32) {
+    clear_background(Color::new(0.006, 0.006, 0.022, 1.0));
+    let (w, h) = (screen_width(), screen_height());
+    let px = (w / 105.0).min(h / 60.0);
+    let y = h * 0.5 - px * 9.0;
+    font::centered("NUBBY NIBBLES", w / 2.0, y, px, Color::new(1.0, 0.84, 0.30, 1.0), 0.8);
+    let bw = font::text_w("NUBBY NIBBLES", px);
+    let (x, y, t) = (w / 2.0 - bw / 2.0, y + px * 12.5, (px * 0.45).max(2.0));
+    draw_rectangle(x, y, bw, t, Color::new(0.12, 0.14, 0.26, 1.0));
+    draw_rectangle(x, y, bw * k, t, Color::new(0.30, 0.88, 1.0, 1.0));
+    draw_rectangle(x, y - t * 0.8, bw * k, t * 2.6, Color::new(0.30, 0.88, 1.0, 0.16));
+}
+
 async fn game_main() {
     // the window and its graphics context are up once this runs
     #[cfg(windows)]
@@ -2840,21 +3173,8 @@ async fn game_main() {
         println!("state now: {:?}", pads.now);
         return;
     }
-    if let Some(dir) = arg("--export-sounds") {
-        // developer aid: write the anthem cues as WAV files for listening
-        let _ = std::fs::create_dir_all(&dir);
-        let t0 = std::time::Instant::now();
-        for (theme, raw) in [("rock", audio::rock_raw())] {
-            let d = format!("{}/{}", dir, theme);
-            let _ = std::fs::create_dir_all(&d);
-            for (name, v) in raw.named() {
-                let peak = v.iter().fold(0.0f32, |a, x| a.max(x.abs()));
-                let rms = (v.iter().map(|x| x * x).sum::<f32>() / v.len().max(1) as f32).sqrt();
-                println!("{:7} {:16} {:5.2}s peak {:.2} rms {:.2}", theme, name, v.len() as f32 / audio::SR_PUB, peak, rms);
-                let _ = std::fs::write(format!("{}/{}.wav", d, name), audio::wav(v));
-            }
-        }
-        println!("synthesised in {:.2}s", t0.elapsed().as_secs_f32());
+    if args.iter().any(|a| a == "--pick-mazes") {
+        println!("{:#x?}", levels::pick());
         return;
     }
     if args.iter().any(|a| a == "--maze-stats") {
@@ -2866,7 +3186,7 @@ async fn game_main() {
             let (h, v, run) = maze::quality(&m);
             rows.push((h, v, run, m.total_dots, seed));
         }
-        for &s in &maze::CLASSIC_SEEDS {
+        for &s in &levels::SEEDS {
             let m = maze::generate(s);
             let (h, v, run) = maze::quality(&m);
             println!("classic {:X}: cross {} side {} run {} dots {}", s, h, v, run, m.total_dots);
@@ -2941,14 +3261,22 @@ async fn game_main() {
         return;
     }
 
-    let mut audio = Audio::new().await;
+    let mut audio = Audio::new();
     if check_mode {
-        // sounds are built and loaded exactly as in play, but kept silent
+        // sounds are unpacked and loaded exactly as in play, but kept silent
         audio.muted = true;
+    } else {
+        audio.music = load_num("music", 4, 4);
+        audio.effects = load_num("effects", 4, 4);
     }
     let seed = if check_mode { 12345 } else { (macroquad::miniquad::date::now() * 1000.0) as u64 };
     let mut app = App {
         screen: if check_mode { Screen::Title } else { Screen::Intro },
+        reached: if check_mode { 0 } else { worlds::load() },
+        world_sel: 0,
+        world_btns: Vec::new(),
+        world_t: 0.0,
+        from_world: 0,
         game: Game::new(Mode::Classic, seed, false),
         demo: Game::new(Mode::Classic, seed ^ 0x55, true),
         menu: 0,
@@ -2957,6 +3285,11 @@ async fn game_main() {
         pause_sel: 0,
         pause_buttons: Vec::new(),
         audio,
+        look_picked: load_classic(),
+        curtain: 0.0,
+        curtain_for: (Screen::Intro, 0),
+        pace: pace::Pace::new(if cfg!(target_os = "android") { load_num("pace", 2, 0) } else { 0 }, (cfg!(target_os = "android") && !tour::ON) || arg("--slow").is_some()),
+        restyle: Restyle::No,
         hi: if check_mode { [0; scores::COUNT] } else { load_hi() },
         swipe_start: None,
         buttons: Vec::new(),
@@ -3007,6 +3340,11 @@ async fn game_main() {
     app.game.events.clear();
     for i in 0..scores::COUNT {
         app.hi[i] = app.hi[i].max(app.boards.best(i));
+    }
+    // worlds reached before there was a map to remember them
+    let best = app.boards.furthest();
+    if best > 0 {
+        app.reached = app.reached.max(if best > tables::BOSS_LEVEL { levels::WORLDS - 1 } else { levels::place(best).0 });
     }
     if let Some(which) = arg("--show") {
         // developer aid: preview the leaderboard screens with sample names
@@ -3077,6 +3415,10 @@ async fn game_main() {
         } else if let Some(p) = which.strip_prefix("help") {
             app.screen = Screen::Help;
             app.help_tab = p.parse::<usize>().unwrap_or(0).min(menus::HELP_TABS.len() - 1);
+        } else if which == "worlds" {
+            app.screen = Screen::Worlds;
+            app.reached = arg("--reached").and_then(|v| v.parse().ok()).unwrap_or(2);
+            app.world_sel = app.reached;
         } else if which == "settings" {
             app.screen = Screen::Settings;
         } else if which == "sounds" {
@@ -3096,9 +3438,23 @@ async fn game_main() {
         let mode = if args.iter().any(|a| a == "--random") { Mode::Random } else { Mode::Classic };
         app.start_game(mode);
         app.game.phase = Phase::Playing;
+        // --at 13: straight to that level; --warm N: let the bot play N steps first;
+        // --gift 0-3: hold that gift; --trick warn|act: the boss is mid-trick
+        if let Some(lv) = arg("--at").and_then(|v| v.parse::<u32>().ok()) {
+            app.game.start_at(lv);
+            app.game.events.clear();
+        }
         for _ in 0..(arg("--warm").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)) {
             app.game.player.want = app.game.ai_dir();
             app.game.update(1.0 / 120.0);
+        }
+        if let Some(k) = arg("--gift").and_then(|v| v.parse::<usize>().ok()) {
+            app.game.gift_t[k.min(3)] = 4.0;
+            app.game.present = Some(game::Present { kind: levels::GIFTS[(k + 1) % 4], tile: (6, 5), t: 1.0 });
+        }
+        if let Some(k) = arg("--trick") {
+            app.game.boss_warn = if k == "warn" { 0.7 } else { 0.02 };
+            app.game.boss_spot = (20, 23);
         }
         if let Some(act) = arg("--story").and_then(|v| v.parse::<u8>().ok()) {
             app.game.phase = Phase::Intermission(act);
@@ -3165,21 +3521,81 @@ async fn game_main() {
             app.updater.preview(p);
         }
     }
+    let quality = arg("--quality").and_then(|q| match q.as_str() {
+        "lite" => Some(gfx::Quality::Lite),
+        "tv" => Some(gfx::Quality::Tv),
+        "high" => Some(gfx::Quality::High),
+        "ultra" => Some(gfx::Quality::Ultra),
+        _ => None,
+    });
+    // the original look: chosen in Settings, or by default where graphics are drawn in
+    // software (--flat, --quality: for tests)
+    let classic = args.iter().any(|a| a == "--flat") || (quality.is_none() && if check_mode { software_gl() } else { load_classic().unwrap_or_else(software_gl) });
+    if classic || app.pace.step == 2 {
+        gfx::set_classic(true);
+    } else {
+        // a loading screen, while the shaders are built and everything's drawn once out of
+        // sight (so nothing has to be made in the middle of a game)
+        for _ in 0..2 {
+            splash(0.0);
+            next_frame().await;
+        }
+        if gfx::start(quality.unwrap_or_else(|| if app.pace.step == 1 { gfx::Quality::Lite } else { gfx::auto_quality() })) {
+            let mut warm = Game::new(Mode::Classic, 1, false);
+            warm.start_at(3);
+            const STEPS: usize = 16;
+            for i in 0..STEPS {
+                if let Some(e) = gfx::engine() {
+                    e.begin_frame();
+                    if i < 5 {
+                        e.land(i);
+                    }
+                }
+                render::draw_game(&View::fit(), &warm, 0, true);
+                splash((i + 1) as f32 / STEPS as f32);
+                app.audio.frame(Scene::song(Song::Title, 0.0), get_frame_time().min(0.1)).await;
+                next_frame().await;
+            }
+        }
+        app.curtain = 1.0;
+    }
+    // --switch-look: change it once during a test, as Settings does
+    let switch_look = args.iter().any(|a| a == "--switch-look");
+    // --shot-frame N: how many frames in the --screenshot is taken
+    let shot_frame = arg("--shot-frame").and_then(|v| v.parse().ok()).unwrap_or(120);
     let mut frame: u32 = 0;
     // keeps the screensaver away during play (a controller isn't "activity" to the desktop)
     let mut awake = awake::Awake::new("nubby-nibbles", "Nubby Nibbles");
     let mut meter = perf::FpsMeter::new();
+    let slow = arg("--slow");
     let mut bench = perf::bench_secs().map(perf::Bench::new);
     let mut bench_part = usize::MAX;
+    let mut tour = tour::ON.then(tour::Tour::new);
     loop {
         let real_dt = get_frame_time().clamp(0.0, 0.1);
         meter.tick(get_frame_time());
+        // --slow lite|all (test): the new look, or all but its lightest, takes too long to draw
+        if let Some(how) = &slow {
+            let heavy = hud::on() && gfx::engine().is_some_and(|e| how == "all" || e.quality != gfx::Quality::Lite);
+            std::thread::sleep(std::time::Duration::from_millis(if !heavy { 13 } else if frame % 2 == 0 { 26 } else { 5 }));
+        }
+        if app.restyle == Restyle::Now {
+            app.restyle = Restyle::No;
+            app.set_graphics();
+            perf::log(&format!("pace: now {}", if hud::on() { gfx::engine().map_or("", |e| e.quality.name()) } else { "classic" }));
+        }
+        let steady = hud::on() && app.restyle == Restyle::No && app.curtain == 0.0 && !app.paused && matches!(app.screen, Screen::Title | Screen::Play);
+        if app.pace.frame(get_frame_time(), steady) != pace::Verdict::Fine {
+            perf::log(&format!("pace: step {} from here", app.pace.step));
+            app.restyle = Restyle::Waiting;
+            app.save_settings();
+        }
         if frame % 300 == 299 {
             perf::log(&meter.label());
         }
         if perf::toggle_pressed() {
             app.show_fps = !app.show_fps;
-            save_show_fps(app.show_fps);
+            app.save_settings();
         }
         // installed: close so the new version can start
         if app.updater.poll() == update::Phase::Restarting {
@@ -3199,6 +3615,9 @@ async fn game_main() {
                     app.screen = Screen::Play;
                 }
             }
+        }
+        if tour.as_mut().is_some_and(|t| t.step(&mut app, get_frame_time())) {
+            break;
         }
         if app.test.is_some() {
             // scripted player: fixed time steps, input injected like key presses
@@ -3279,6 +3698,14 @@ async fn game_main() {
             render::draw_shield(vec2(r * 13.6, r * 6.2), r, Dir::Right, 0.6, tt, 4.0, false, false);
             render::draw_hero(vec2(r * 13.6, r * 6.2), r, Dir::Right, 0.6, 1.0, 0.0);
             render::draw_shield(vec2(r * 13.6, r * 6.2), r, Dir::Right, 0.6, tt, 4.0, false, true);
+        }
+        if let (Some(what), Some(e)) = (arg("--art"), gfx::engine()) {
+            clear_background(BLACK);
+            if what == "icon" {
+                gfx::show::portrait(e);
+            } else {
+                gfx::show::title(e, 1.9, 0.0, true, -1.0);
+            }
         }
         if args.iter().any(|a| a == "--hero-preview") {
             // developer aid: the hero drawn large in every direction and mouth state
@@ -3401,7 +3828,10 @@ async fn game_main() {
         }
         frame += 1;
         if let Some(path) = &shot {
-            if frame == 120 {
+            if switch_look && frame == shot_frame / 2 {
+                gfx::set_classic(hud::on());
+            }
+            if frame == shot_frame {
                 let mut img = get_screen_data();
                 for px in img.bytes.chunks_mut(4) {
                     px[3] = 255;
@@ -3410,6 +3840,8 @@ async fn game_main() {
                 break;
             }
         }
+        let heard = app.scene();
+        app.audio.frame(heard, real_dt).await;
         if app.test.is_none() {
             awake.set(app.screen == Screen::Play && !app.paused);
         }

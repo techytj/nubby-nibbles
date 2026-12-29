@@ -143,7 +143,7 @@ impl Bench {
 }
 
 /// Android: a line in the system log (adb logcat -s GameFps), the only way to see a
-/// TV box's frame rate. Elsewhere it does nothing.
+/// TV box's frame rate. Elsewhere it's printed if NUBBY_LOG is set.
 pub fn log(msg: &str) {
     #[cfg(target_os = "android")]
     {
@@ -156,5 +156,8 @@ pub fn log(msg: &str) {
             }
         }
     }
-    let _ = msg;
+    #[cfg(not(target_os = "android"))]
+    if std::env::var_os("NUBBY_LOG").is_some() {
+        println!("{msg}");
+    }
 }

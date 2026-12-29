@@ -919,20 +919,6 @@ fn trace_walls(wall: impl Fn(i32, i32) -> bool) -> Vec<WallPiece> {
     out
 }
 
-/// Fixed maze seeds used in Classic mode (they never change, so players can
-/// learn them), rotated by level like the classic sequel.
-pub const CLASSIC_SEEDS: [u64; 4] = [0x51DE_0001, 0x51DE_0002, 0x51DE_0003, 0x51DE_0004];
-
-pub fn classic_index(level: u32) -> usize {
-    match level {
-        1..=2 => 0,
-        3..=5 => 1,
-        6..=9 => 2,
-        10..=13 => 3,
-        _ => 2 + ((level - 14) / 4 % 2) as usize,
-    }
-}
-
 /// Fill geometry for every wall area (the border band and the blocks), made of
 /// quarter-tile squares and quarter-disc fans so the tint ends exactly on the
 /// rounded outlines, plus round caps for stroke ends.

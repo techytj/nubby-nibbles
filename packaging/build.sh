@@ -29,6 +29,7 @@ stage_linux() {
   install -Dm644 "packaging/icons/$app.png" "$d/usr/share/icons/hicolor/512x512/apps/$app.png"
   install -Dm644 README.md "$d/usr/share/doc/$app/README.md"
   install -Dm644 LICENSE "$d/usr/share/licenses/$app/LICENSE"
+  install -Dm644 assets/audio/CREDITS.md "$d/usr/share/licenses/$app/MUSIC-CREDITS.md"
 }
 
 case "$target" in
@@ -120,8 +121,10 @@ windows)
   pkg="$(mktemp -d)/NubbyNibbles"
   mkdir -p "$pkg"
   cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/neon-chomp.exe" "$pkg/NubbyNibbles.exe"
-  sed 's/$/\r/' README.md > "$pkg/README.txt"
+  # (without the pictures)
+  sed -E '/!\[/d; /^\| \| \|$/d; /^\| --- \| --- \|$/d; s/$/\r/' README.md > "$pkg/README.txt"
   sed 's/$/\r/' LICENSE > "$pkg/LICENSE.txt"
+  sed 's/$/\r/' assets/audio/CREDITS.md > "$pkg/MUSIC-CREDITS.txt"
   # Mesa's software OpenGL renderer, used only when a PC's graphics driver
   # can't open the game window (virtual machines, missing drivers)
   mesa_ver=26.3.1
@@ -154,6 +157,7 @@ mac)
     "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/neon-chomp" "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/neon-chomp"
   sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$bundle/Contents/Info.plist"
   cp LICENSE "$bundle/Contents/Resources/"
+  cp assets/audio/CREDITS.md "$bundle/Contents/Resources/MUSIC-CREDITS.md"
   iconset="$mac/NubbyNibbles.iconset"
   mkdir -p "$iconset"
   for s in 16 32 128 256 512; do

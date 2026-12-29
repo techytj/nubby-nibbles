@@ -1,5 +1,6 @@
 //! Game rules: the hero, the four chasers, dots, bonus fruit, levels and lives.
 
+use crate::levels::{self, Boss, Gift, Trick, Tricks};
 use crate::maze::{self, Maze, Rng, Tile, PEN_EXIT_X, PEN_EXIT_Y, PEN_MID_Y, H, W};
 use crate::tables::*;
 use macroquad::prelude::{vec2, Vec2};
@@ -163,6 +164,40 @@ pub enum Event {
     BossHit,
     /// the final boss is beaten and the game is won
     Victory,
+    /// something helpful turned up in the maze / was picked up / ran out
+    GiftShown,
+    GiftTaken(Gift),
+    GiftOver,
+    /// the worlds' tricks
+    Boost,
+    Slide,
+    Hidden,
+    GateSoon,
+    GateShut,
+    VentSoon,
+    VentFire,
+    /// a boss is about to do something / does it
+    BossWarn(Boss),
+    BossTrick(Boss),
+    /// caught by Frost's ice
+    Frozen,
+}
+
+/// A gift lying in the maze.
+#[derive(Clone, Copy)]
+pub struct Present {
+    pub kind: Gift,
+    pub tile: (i32, i32),
+    pub t: f32,
+}
+
+/// Something a boss threw: ice (holds Nubby still) or fire (costs a life).
+#[derive(Clone, Copy)]
+pub struct Shot {
+    pub pos: Vec2,
+    pub dir: Dir,
+    pub fire: bool,
+    pub t: f32,
 }
 
 pub struct Game {
@@ -215,6 +250,28 @@ pub struct Game {
     pub pill_t: f32,
     /// the final boss was beaten
     pub won: bool,
+    /// the world's trick, laid out in this maze
+    pub tricks: Tricks,
+    pub boost_t: f32,
+    /// in the bamboo with nobody near: the gang has lost him
+    pub hidden: bool,
+    /// held by ice
+    pub frozen_t: f32,
+    pub present: Option<Present>,
+    pub last_gift: Option<Gift>,
+    /// seconds left of each gift, in the order of levels::GIFTS
+    pub gift_t: [f32; 4],
+    /// the boss: until its next trick, the warning before it, and how long it goes on
+    pub boss_t: f32,
+    pub boss_warn: f32,
+    pub boss_act: f32,
+    /// where Violet will land
+    pub boss_spot: (i32, i32),
+    pub shots: Vec<Shot>,
+    /// burning tiles and how long they've left
+    pub flames: Vec<((i32, i32), f32)>,
+    /// how dark it is (Shadow's trick), 0..1
+    pub dark: f32,
 }
 
 /// Seconds for an eaten chaser's eyes to fly home, revive in the pen and step
@@ -328,7 +385,7 @@ fn path_dir(m: &Maze, from: (i32, i32), goal: (i32, i32)) -> Option<Dir> {
     None
 }
 
-fn choose_dir(m: &Maze, t: (i32, i32), dir: Dir, target: (i32, i32), random: Option<&mut Rng>) -> Dir {
+fn choose_dir(open: &dyn Fn(i32, i32) -> bool, t: (i32, i32), dir: Dir, target: (i32, i32), random: Option<&mut Rng>) -> Dir {
     let mut opts: [Dir; 4] = [Dir::None; 4];
     let mut n = 0;
     for d in ORDER {
@@ -336,7 +393,7 @@ fn choose_dir(m: &Maze, t: (i32, i32), dir: Dir, target: (i32, i32), random: Opt
             continue;
         }
         let (dx, dy) = d.d();
-        if m.open(t.0 + dx, t.1 + dy) {
+        if open(t.0 + dx, t.1 + dy) {
             opts[n] = d;
             n += 1;
         }
@@ -366,6 +423,7 @@ impl Game {
     pub fn new(mode: Mode, seed: u64, demo: bool) -> Game {
         let mut rng = Rng::new(seed);
         let maze = Self::make_maze(mode, 1, &mut rng);
+        let tricks = Tricks::lay(Trick::Boost, &maze, 1);
         let mut g = Game {
             mode,
             maze,
@@ -409,7 +467,22 @@ impl Game {
             boss_dots: Vec::new(),
             pill_t: 0.0,
             won: false,
+            tricks,
+            boost_t: 0.0,
+            hidden: false,
+            frozen_t: 0.0,
+            present: None,
+            last_gift: None,
+            gift_t: [0.0; 4],
+            boss_t: 0.0,
+            boss_warn: 0.0,
+            boss_act: 0.0,
+            boss_spot: (0, 0),
+            shots: Vec::new(),
+            flames: Vec::new(),
+            dark: 0.0,
         };
+        g.lay_tricks();
         g.reset_actors();
         if demo {
             g.phase = Phase::Playing;
@@ -421,14 +494,108 @@ impl Game {
 
     fn make_maze(mode: Mode, level: u32, rng: &mut Rng) -> Maze {
         match mode {
-            Mode::Classic => maze::generate(maze::CLASSIC_SEEDS[maze::classic_index(level)]),
+            Mode::Classic => maze::generate(levels::seed(level)),
             Mode::Random => maze::generate(rng.next()),
+        }
+    }
+
+    /// Which of the five worlds this level is set in (looks only).
+    pub fn world(&self) -> usize {
+        match self.mode {
+            Mode::Classic => levels::place(self.level).0,
+            Mode::Random => (self.maze.seed % 5) as usize,
+        }
+    }
+
+    /// Which chaser is the boss, on a boss stage.
+    pub fn boss_slot(&self) -> usize {
+        self.boss().slot()
+    }
+
+    /// The level's number as shown to the player.
+    pub fn level_name(&self) -> String {
+        match self.mode {
+            Mode::Classic => levels::name(self.level),
+            Mode::Random => self.level.to_string(),
+        }
+    }
+
+    /// This world's boss.
+    pub fn boss(&self) -> Boss {
+        levels::BOSSES[levels::place(self.level).0]
+    }
+
+    pub fn boss_name(&self) -> &'static str {
+        self.boss().name()
+    }
+
+    /// How many hits the boss takes in all.
+    pub fn boss_full(&self) -> u32 {
+        self.boss().hits()
+    }
+
+    /// Is this chaser the boss?
+    pub fn is_boss(&self, i: usize) -> bool {
+        self.boss_hp > 0 && i == self.boss_slot()
+    }
+
+    /// Which of the gang's colours a chaser wears (4 is Shadow's).
+    pub fn wears(&self, i: usize) -> usize {
+        if self.is_boss(i) && self.boss() == Boss::Shadow { 4 } else { i }
+    }
+
+    pub fn gift(&self, k: Gift) -> f32 {
+        self.gift_t[k as usize]
+    }
+
+    /// Start a new game somewhere other than the first level.
+    pub fn start_at(&mut self, level: u32) {
+        if level > 1 {
+            self.level = level - 1;
+            self.next_level();
+            self.history = vec![0];
+        }
+    }
+
+    fn lay_tricks(&mut self) {
+        let stage = match self.mode {
+            Mode::Classic => levels::place(self.level).1,
+            Mode::Random => 1 + (self.level / 2).min(4),
+        };
+        // the boss needs room to work: only a few on its level
+        let stage = if self.boss_stage() { 1 } else { stage };
+        self.tricks = Tricks::lay(levels::TRICKS[self.world() % levels::WORLDS], &self.maze, stage);
+        if self.demo {
+            return;
+        }
+        if self.mode == Mode::Classic && stage == 1 && !self.boss_stage() {
+            let (name, about) = self.tricks.kind.words();
+            self.notice = Some((format!("{name}: {about}"), READY_TIME + 5.0));
+        }
+    }
+
+    pub fn boss_hint(&self) -> String {
+        match self.boss_hp {
+            1 => format!("ONE MORE HIT ON {}", self.boss_name()),
+            n if n == self.boss_full() => format!("CATCH {} {} TIMES", self.boss_name(), n),
+            n => format!("{} MORE HITS ON {}", n, self.boss_name()),
+        }
+    }
+
+    pub fn boss_regalia(&self) -> crate::gfx::chars::Regalia {
+        use crate::gfx::chars::Regalia;
+        match self.boss() {
+            Boss::Sunny => Regalia::Sunny,
+            Boss::Violet => Regalia::Violet,
+            Boss::Frost => Regalia::Frost,
+            Boss::Shadow => Regalia::Shadow,
+            Boss::Blaze => Regalia::Blaze,
         }
     }
 
     pub fn palette_index(&self) -> usize {
         match self.mode {
-            Mode::Classic => maze::classic_index(self.level),
+            Mode::Classic => levels::place(self.level).0,
             Mode::Random => (self.maze.seed % 6) as usize,
         }
     }
@@ -459,6 +626,23 @@ impl Game {
         for (g, d) in self.ghosts.iter_mut().zip(keep) {
             g.dots = d;
         }
+        let slot = self.boss_slot();
+        if self.boss_stage() && slot != 0 {
+            // the boss waits outside; Blaze takes its place in the pen
+            self.ghosts.swap(0, slot);
+        }
+        self.tricks.rest();
+        self.boost_t = 0.0;
+        self.hidden = false;
+        self.frozen_t = 0.0;
+        self.present = None;
+        self.gift_t = [0.0; 4];
+        self.shots.clear();
+        self.flames.clear();
+        self.dark = 0.0;
+        self.boss_t = 5.0;
+        self.boss_warn = 0.0;
+        self.boss_act = 0.0;
         self.mode_idx = 0;
         self.mode_t = 0.0;
         self.fright_t = 0.0;
@@ -469,7 +653,7 @@ impl Game {
 
     pub fn spec(&self) -> LevelSpec {
         if self.boss_stage() {
-            let mut s = spec(BOSS_SPEED_LEVEL);
+            let mut s = spec(self.level);
             s.fright_time = BOSS_FRIGHT;
             s.flashes = 5;
             return s;
@@ -477,12 +661,17 @@ impl Game {
         spec(self.level)
     }
 
-    /// Classic mode's last stage, after level 20: the final boss.
+    /// Story Mode: every world's last level is its boss.
     pub fn boss_stage(&self) -> bool {
-        self.mode == Mode::Classic && !self.demo && self.level == BOSS_LEVEL
+        self.mode == Mode::Classic && !self.demo && self.level % levels::PER_WORLD == 0
     }
 
-    /// The boss (Blaze, ghost 0) was caught or trapped. Returns true when
+    /// The fight that ends the story.
+    pub fn last_stage(&self) -> bool {
+        self.boss_stage() && self.level == BOSS_LEVEL
+    }
+
+    /// The boss was caught or trapped. Returns true when
     /// that was the final hit and the stage is over.
     fn boss_hit(&mut self, pos: Vec2) -> bool {
         self.boss_hp -= 1;
@@ -494,13 +683,22 @@ impl Game {
         }
         if self.boss_hp > 0 {
             let left = if self.boss_hp == 1 { "ONE MORE HIT!".to_string() } else { format!("{} HITS TO GO", self.boss_hp) };
-            self.notice = Some((format!("BLAZE IS HIT! {}", left), 2.4));
+            self.notice = Some((format!("{} IS HIT! {}", self.boss_name(), left), 2.4));
+            // stung: the next trick comes sooner
+            self.boss_t = self.boss_t.min(3.0);
+            self.boss_warn = 0.0;
+            self.boss_act = 0.0;
             self.events.push(Event::BossHit);
             return false;
         }
-        self.add_score(BOSS_BEATEN_POINTS);
-        self.popups.push(Popup { pos: pos + vec2(0.0, 1.0), value: BOSS_BEATEN_POINTS, t: LEVEL_DONE_TIME, ghost: false });
-        self.notice = Some(("BLAZE IS BEATEN!".to_string(), LEVEL_DONE_TIME + 0.5));
+        let reward = self.boss().reward();
+        self.add_score(reward);
+        self.shots.clear();
+        self.flames.clear();
+        self.boss_warn = 0.0;
+        self.boss_act = 0.0;
+        self.popups.push(Popup { pos: pos + vec2(0.0, 1.0), value: reward, t: LEVEL_DONE_TIME, ghost: false });
+        self.notice = Some((format!("{} IS BEATEN!", self.boss_name()), LEVEL_DONE_TIME + 0.5));
         for i in 0..4 {
             let p = self.ghosts[i].pos;
             self.burst(p, ghost_rgb(i), 30, 8.0);
@@ -515,10 +713,10 @@ impl Game {
     }
 
     fn start_boss_stage(&mut self) {
-        self.boss_hp = BOSS_HITS;
+        self.boss_hp = self.boss_full();
         self.boss_dots = self.maze.dots.clone();
         self.pill_t = 0.0;
-        self.notice = Some(("FINAL BOSS! CATCH BLAZE 3 TIMES".to_string(), READY_TIME + 2.5));
+        self.notice = Some((format!("{} {}", self.boss_name(), self.boss().trick()), READY_TIME + 5.0));
     }
 
     pub fn scatter(&self) -> bool {
@@ -529,13 +727,18 @@ impl Game {
         if self.demo {
             return;
         }
-        self.score += n;
+        self.score += self.worth(n);
         // a free life every EXTRA_LIFE_AT points (10,000, 20,000, 30,000 ...)
         while self.score >= EXTRA_LIFE_AT * (self.extras_given + 1) {
             self.extras_given += 1;
             self.lives += 1;
             self.events.push(Event::ExtraLife);
         }
+    }
+
+    /// What something is worth now (twice as much with Double Points).
+    pub fn worth(&self, n: u32) -> u32 {
+        if self.gift(Gift::Double) > 0.0 { n * 2 } else { n }
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -611,7 +814,7 @@ impl Game {
             }
             Phase::LevelDone => {
                 self.phase_t += dt;
-                if self.phase_t >= LEVEL_DONE_TIME && self.boss_stage() && self.boss_hp == 0 {
+                if self.phase_t >= LEVEL_DONE_TIME && self.last_stage() && !self.won && self.boss_hp == 0 {
                     self.won = true;
                     self.phase = Phase::Victory;
                     self.phase_t = 0.0;
@@ -643,6 +846,8 @@ impl Game {
         self.level += 1;
         let m = Self::make_maze(self.mode, self.level, &mut self.rng);
         self.maze = m;
+        self.notice = None;
+        self.lay_tricks();
         self.dots_eaten = 0;
         self.bonus_spawned = 0;
         self.fruit_level = 0;
@@ -664,7 +869,10 @@ impl Game {
             self.phase = Phase::Playing;
         } else {
             self.phase = Phase::Ready;
-            self.phase_t = READY_TIME;
+            // a new world or a boss gets a longer look (and a longer fanfare)
+            let grand = self.mode == Mode::Classic && (self.boss_stage() || self.level % levels::PER_WORLD == 1);
+            self.phase_t = if grand { READY_GRAND } else { READY_TIME };
+            self.events.push(Event::Intro);
         }
     }
 
@@ -675,6 +883,7 @@ impl Game {
             return false;
         }
         self.maze = Self::make_maze(Mode::Random, self.level, &mut self.rng);
+        self.lay_tricks();
         self.dots_eaten = 0;
         self.bonus_spawned = 0;
         self.fruit_level = 0;
@@ -711,6 +920,7 @@ impl Game {
                 }
             }
         }
+        self.run_tricks(dt);
         if self.shield_t > 0.0 {
             self.shield_t = (self.shield_t - dt).max(0.0);
             if self.shield_t == 0.0 {
@@ -744,6 +954,9 @@ impl Game {
             self.player.want = self.ai_dir();
         }
         self.move_player(dt, &sp);
+        if self.phase == Phase::Playing {
+            self.pull_dots();
+        }
         if self.phase != Phase::Playing {
             return;
         }
@@ -756,7 +969,7 @@ impl Game {
         self.idle_t += dt;
         let limits = dot_limits(self.level);
         let someone_leaving = self.ghosts.iter().any(|g| g.state == GState::Leaving);
-        if let Some(i) = (1..4).find(|&i| self.ghosts[i].state == GState::Pen && !someone_leaving) {
+        if let Some(i) = (0..4).find(|&i| self.ghosts[i].state == GState::Pen && !someone_leaving) {
             let by_dots = self.global_counter.is_none() && self.ghosts[i].dots >= limits[i];
             if by_dots || self.idle_t >= idle_release(self.level) {
                 if !by_dots {
@@ -773,6 +986,10 @@ impl Game {
         if self.phase != Phase::Playing {
             return;
         }
+        self.dangers(dt);
+        if self.phase != Phase::Playing {
+            return;
+        }
         self.update_bonus(dt);
     }
 
@@ -781,20 +998,47 @@ impl Game {
             self.player.stall -= dt;
             return;
         }
-        let speed = BASE_SPEED * if self.fright_t > 0.0 { sp.fright_hero } else { sp.hero };
+        if self.frozen_t > 0.0 {
+            self.frozen_t -= dt;
+            self.player.moving = false;
+            return;
+        }
+        let here = tile_of(self.player.pos);
+        let ice = self.tricks.is(Trick::Ice, here);
+        if self.tricks.is(Trick::Boost, here) {
+            if self.boost_t <= 0.0 {
+                self.events.push(Event::Boost);
+            }
+            self.boost_t = BOOST_AFTER;
+        }
+        let mut speed = BASE_SPEED * if self.fright_t > 0.0 { sp.fright_hero } else { sp.hero };
+        if self.boost_t > 0.0 {
+            self.boost_t -= dt;
+            speed *= BOOST;
+        }
+        if self.gift(Gift::Turbo) > 0.0 {
+            speed *= TURBO;
+        }
+        if ice {
+            speed *= ICE_HERO;
+        }
         let dist = speed * dt;
-        let m = &self.maze;
+        let (maze, tricks) = (&self.maze, &self.tricks);
+        let open = |x: i32, y: i32| maze.open(x, y) && !tricks.shut((x, y));
         let p = &mut self.player;
         let t = tile_of(p.pos);
         let c = center(t);
         let want = p.want;
         if want != Dir::None && want != p.dir {
             if want == p.dir.opposite() {
-                p.dir = want;
+                // (no turning back on ice, unless he's stopped against a wall)
+                if !ice || !p.moving {
+                    p.dir = want;
+                }
             } else {
                 let (dx, dy) = want.d();
                 let off = if p.dir == Dir::None { 0.0 } else { (p.pos - c).dot(p.dir.v()) };
-                if m.open(t.0 + dx, t.1 + dy) && off.abs() <= 0.45 {
+                if open(t.0 + dx, t.1 + dy) && off.abs() <= 0.45 {
                     p.dir = want;
                 }
             }
@@ -807,7 +1051,7 @@ impl Game {
         let v = p.dir.v();
         let mut np = p.pos + v * dist;
         let (dx, dy) = p.dir.d();
-        if !m.open(t.0 + dx, t.1 + dy) && (np - c).dot(v) > 0.0 {
+        if !open(t.0 + dx, t.1 + dy) && (np - c).dot(v) > 0.0 {
             if p.dir.horizontal() {
                 np.x = c.x;
             } else {
@@ -826,8 +1070,36 @@ impl Game {
         wrap(&mut p.pos);
         self.distance += moved;
 
-        // eat
-        let t = tile_of(self.player.pos);
+        let now = tile_of(self.player.pos);
+        if now != here && self.tricks.is(Trick::Ice, now) && !ice {
+            self.events.push(Event::Slide);
+        }
+        self.eat(now, false);
+    }
+
+    /// With the magnet, dots nearby fly to Nubby.
+    fn pull_dots(&mut self) {
+        if self.gift(Gift::Magnet) <= 0.0 {
+            return;
+        }
+        let me = self.player.pos;
+        let t = tile_of(me);
+        for y in t.1 - 4..=t.1 + 4 {
+            for x in t.0 - 4..=t.0 + 4 {
+                let at = center((x, y));
+                if self.maze.dot(x, y) == 1 && at.distance(me) <= MAGNET_REACH {
+                    self.particles.push(Particle { pos: at, vel: (me - at) * 4.6, life: 0.20, max: 0.20, color: [1.0, 0.80, 0.55], size: 0.13 });
+                    self.eat((x, y), true);
+                    if self.phase != Phase::Playing {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Eat what's on a tile, if anything. `pulled` dots don't slow him down.
+    fn eat(&mut self, t: (i32, i32), pulled: bool) {
         let d = self.maze.take_dot(t.0, t.1);
         if d > 0 {
             self.dots_eaten += 1;
@@ -837,9 +1109,7 @@ impl Game {
                 *gc += 1;
                 let v = *gc;
                 let rel = match v {
-                    7 => Some(1),
-                    17 => Some(2),
-                    32 => Some(3),
+                    7 | 17 | 32 => (0..4).find(|&i| self.ghosts[i].state == GState::Pen),
                     _ => None,
                 };
                 if let Some(i) = rel {
@@ -850,7 +1120,7 @@ impl Game {
                 if v >= 32 {
                     self.global_counter = None;
                 }
-            } else if let Some(i) = (1..4).find(|&i| self.ghosts[i].state == GState::Pen) {
+            } else if let Some(i) = (0..4).find(|&i| self.ghosts[i].state == GState::Pen) {
                 self.ghosts[i].dots += 1;
             }
             self.events.push(Event::Chomp);
@@ -861,17 +1131,22 @@ impl Game {
                 let pos = center(t);
                 self.burst(pos, [1.0, 0.9, 0.7], 14, 4.0);
             } else {
-                self.player.stall = DOT_STALL;
+                if !pulled && self.gift(Gift::Turbo) <= 0.0 && self.boost_t <= 0.0 {
+                    self.player.stall = DOT_STALL;
+                }
                 self.add_score(DOT_POINTS);
             }
             if BONUS_AT.contains(&self.dots_eaten) && self.bonus_spawned < 2 {
                 self.bonus_spawned += 1;
                 self.spawn_bonus();
             }
+            if self.dots_eaten % GIFT_EVERY == GIFT_FIRST && self.present.is_none() && !self.demo {
+                self.show_gift();
+            }
             if self.maze.dots_left() == 0 && self.boss_hp > 0 {
                 // the boss stage only ends when the boss is beaten: the dots come back
                 self.maze.dots = self.boss_dots.clone();
-                self.notice = Some(("THE DOTS ARE BACK! BEAT BLAZE!".to_string(), 2.2));
+                self.notice = Some((format!("THE DOTS ARE BACK! BEAT {}!", self.boss_name()), 2.2));
             } else if self.maze.dots_left() == 0 {
                 self.phase = Phase::LevelDone;
                 self.phase_t = 0.0;
@@ -899,9 +1174,14 @@ impl Game {
     fn target(&self, i: usize) -> (i32, i32) {
         let pt = tile_of(self.player.pos);
         let pd = self.player.face.d();
-        let elroy = i == 0 && self.maze.dots_left() <= self.spec().elroy1_dots;
-        if self.scatter() && !elroy {
-            return [(25, -3), (2, -3), (27, 31), (0, 31)][i];
+        let elroy = i == 0 && self.boss_hp == 0 && self.maze.dots_left() <= self.spec().elroy1_dots;
+        let corner = [(25, -3), (2, -3), (27, 31), (0, 31)][i];
+        // out of sight in the bamboo: they give up and drift home
+        if self.hidden || (self.scatter() && !elroy) {
+            return corner;
+        }
+        if self.is_boss(i) && self.boss() != Boss::Violet {
+            return pt;
         }
         match i {
             0 => pt,
@@ -935,6 +1215,11 @@ impl Game {
                     sp.tunnel
                 } else if g.fright {
                     sp.fright_chaser
+                } else if self.is_boss(i) {
+                    // each hit makes the boss a little quicker
+                    let angry = 1.0 + 0.03 * (self.boss_full() - self.boss_hp) as f32;
+                    let rush = if self.boss() == Boss::Sunny && self.boss_act > 0.0 { 1.45 } else if self.boss_warn > 0.0 { 0.45 } else { 1.0 };
+                    sp.chaser * angry * rush
                 } else if i == 0 && self.maze.dots_left() <= sp.elroy2_dots {
                     sp.elroy2
                 } else if i == 0 && self.maze.dots_left() <= sp.elroy1_dots {
@@ -944,12 +1229,17 @@ impl Game {
                 }
             }
         };
+        // slipping on the ice (Frost, who made it, doesn't)
+        let f = if g.state == GState::Active && !g.fright && !(self.is_boss(i) && self.boss() == Boss::Frost) && self.tricks.is(Trick::Ice, tile_of(g.pos)) { f * ICE_CHASER } else { f };
         BASE_SPEED * f
     }
 
     fn move_ghost(&mut self, i: usize, dt: f32) {
-        let dist = self.ghost_speed(i) * dt;
         let state = self.ghosts[i].state;
+        if self.gift(Gift::Freeze) > 0.0 && !matches!(state, GState::Eyes | GState::Entering) {
+            return;
+        }
+        let dist = self.ghost_speed(i) * dt;
         match state {
             GState::Pen => {
                 let g = &mut self.ghosts[i];
@@ -1042,14 +1332,15 @@ impl Game {
                 }
                 let target = self.target(i);
                 let fright = self.ghosts[i].fright;
-                let m = &self.maze;
+                let (m, tricks) = (&self.maze, &self.tricks);
+                let open = |x: i32, y: i32| m.open(x, y) && !tricks.shut((x, y));
                 let rng = &mut self.rng;
                 let g = &mut self.ghosts[i];
                 advance(&mut g.pos, &mut g.dir, &mut g.decided, dist, |t, d| {
                     if t.0 < 0 || t.0 >= W {
                         return d;
                     }
-                    choose_dir(m, t, d, target, if fright { Some(rng) } else { None })
+                    choose_dir(&open, t, d, target, if fright { Some(rng) } else { None })
                 });
             }
         }
@@ -1071,6 +1362,7 @@ impl Game {
                 let pts = GHOST_POINTS[self.combo.min(3)];
                 self.combo += 1;
                 self.add_score(pts);
+                let pts = self.worth(pts);
                 // a little extra power time for every catch
                 self.fright_t += CATCH_BONUS;
                 let col = ghost_rgb(i);
@@ -1097,30 +1389,19 @@ impl Game {
                     }
                 }
                 self.events.push(Event::GhostEaten);
-                if i == 0 && self.boss_hp > 0 && self.boss_hit(pos) {
+                if self.is_boss(i) && self.boss_hit(pos) {
                     return;
                 }
                 self.phase = Phase::EatPause;
                 self.phase_t = EAT_PAUSE;
                 return;
-            } else if self.shield_t > 0.0 {
-                // the shield holds: the first block starts a short fade-out
-                if !self.shield_hit {
-                    self.shield_hit = true;
-                    self.shield_t = self.shield_t.min(SHIELD_AFTER_HIT);
-                    let pos = (g.pos + self.player.pos) * 0.5;
-                    self.burst(pos, [0.55, 0.95, 1.0], 24, 7.0);
-                    self.burst(pos, [1.0, 0.95, 0.6], 10, 4.0);
-                    self.shake = self.shake.max(0.35);
-                    self.events.push(Event::ShieldBlock);
-                }
-                continue;
+            } else if self.gift(Gift::Freeze) > 0.0 {
+                continue; // stopped dead, and harmless
             } else {
-                self.phase = Phase::Dying;
-                self.phase_t = 0.0;
-                self.bonus = None;
-                self.shake = 1.0;
-                return;
+                let from = g.pos;
+                if self.hurt(from) {
+                    return;
+                }
             }
         }
         if let Some(b) = &self.bonus {
@@ -1129,7 +1410,7 @@ impl Game {
                 let pos = b.pos;
                 let belt = crate::render::BELT_NAMES[b.kind.min(6)];
                 self.add_score(pts);
-                self.popups.push(Popup { pos, value: pts, t: 2.0, ghost: false });
+                self.popups.push(Popup { pos, value: self.worth(pts), t: 2.0, ghost: false });
                 self.burst(pos, [1.0, 0.4, 0.5], 18, 5.0);
                 self.events.push(Event::Fruit);
                 self.bonus = None;
@@ -1149,6 +1430,229 @@ impl Game {
             }
         }
         self.check_traps();
+    }
+
+    /// Something dangerous touched Nubby. The shield takes the first blow (and fades soon
+    /// after); without one it costs a life. True if it did.
+    fn hurt(&mut self, from: Vec2) -> bool {
+        if self.shield_t > 0.0 {
+            if !self.shield_hit {
+                self.shield_hit = true;
+                self.shield_t = self.shield_t.min(SHIELD_AFTER_HIT);
+                let pos = (from + self.player.pos) * 0.5;
+                self.burst(pos, [0.55, 0.95, 1.0], 24, 7.0);
+                self.burst(pos, [1.0, 0.95, 0.6], 10, 4.0);
+                self.shake = self.shake.max(0.35);
+                self.events.push(Event::ShieldBlock);
+            }
+            return false;
+        }
+        self.phase = Phase::Dying;
+        self.phase_t = 0.0;
+        self.bonus = None;
+        self.present = None;
+        self.shake = 1.0;
+        true
+    }
+
+    /// Gates, vents and bamboo, and the gifts running down.
+    fn run_tricks(&mut self, dt: f32) {
+        let me = self.player.pos;
+        let near: Vec<Vec2> = self.ghosts.iter().filter(|g| g.state == GState::Active).map(|g| g.pos).chain([me]).collect();
+        let (on, soon) = self.tricks.step(dt, |t| near.iter().any(|p| p.distance(center(t)) < 1.4));
+        let gate = self.tricks.kind == Trick::Gate;
+        if soon {
+            self.events.push(if gate { Event::GateSoon } else { Event::VentSoon });
+        }
+        if on {
+            self.events.push(if gate { Event::GateShut } else { Event::VentFire });
+        }
+        let hid = self.hidden;
+        self.hidden = self.tricks.is(Trick::Bamboo, tile_of(me)) && !self.ghosts.iter().any(|g| g.state == GState::Active && !g.fright && g.pos.distance(me) < 2.6);
+        if self.hidden && !hid {
+            self.events.push(Event::Hidden);
+        }
+        for i in 0..4 {
+            if self.gift_t[i] > 0.0 {
+                self.gift_t[i] -= dt;
+                if self.gift_t[i] <= 0.0 {
+                    self.gift_t[i] = 0.0;
+                    self.events.push(Event::GiftOver);
+                }
+            }
+        }
+        if let Some(p) = &mut self.present {
+            p.t += dt;
+            let p = *p;
+            if p.t > GIFT_LIFETIME {
+                self.present = None;
+                self.burst(center(p.tile), p.kind.rgb(), 10, 3.0);
+            } else if tile_of(me) == p.tile {
+                self.present = None;
+                self.gift_t[p.kind as usize] = p.kind.secs();
+                self.notice = Some((format!("{}!", p.kind.name()), 1.8));
+                self.burst(center(p.tile), p.kind.rgb(), 26, 6.0);
+                self.events.push(Event::GiftTaken(p.kind));
+            }
+        }
+    }
+
+    /// A gift turns up: a corridor a little way off, never the same kind twice running.
+    fn show_gift(&mut self) {
+        let mut kind = levels::GIFTS[self.rng.range(4)];
+        if Some(kind) == self.last_gift {
+            kind = levels::GIFTS[(kind as usize + 1 + self.rng.range(3)) % 4];
+        }
+        let me = self.player.pos;
+        for _ in 0..80 {
+            let t = (1 + self.rng.range(W as usize - 2) as i32, 1 + self.rng.range(H as usize - 2) as i32);
+            let d = center(t).distance(me);
+            if self.maze.tile(t.0, t.1) == Tile::Path && self.maze.dot(t.0, t.1) != 2 && (5.0..14.0).contains(&d) && !matches!(self.tricks.kind, Trick::Vent | Trick::Gate if self.tricks.spot(t).is_some()) {
+                self.last_gift = Some(kind);
+                self.present = Some(Present { kind, tile: t, t: 0.0 });
+                self.events.push(Event::GiftShown);
+                return;
+            }
+        }
+    }
+
+    /// Everything that can hurt besides the gang: vents, and whatever the boss is up to.
+    fn dangers(&mut self, dt: f32) {
+        let me = self.player.pos;
+        let here = tile_of(me);
+        if self.tricks.kind == Trick::Vent && self.tricks.spot(here).is_some_and(|s| s.live) && me.distance(center(here)) < 0.62 && self.hurt(center(here)) {
+            return;
+        }
+        for f in &mut self.flames {
+            f.1 -= dt;
+        }
+        self.flames.retain(|f| f.1 > 0.0);
+        // (a flame is harmless for its first moment, so it can't catch him unawares)
+        if self.flames.iter().any(|f| f.0 == here && f.1 < FLAME_TIME - 0.3 && f.1 > 0.25) && self.hurt(center(here)) {
+            return;
+        }
+        let mut k = 0;
+        while k < self.shots.len() {
+            let s = &mut self.shots[k];
+            s.t += dt;
+            s.pos += s.dir.v() * SHOT_SPEED * dt;
+            let (s, t) = (*s, tile_of(s.pos));
+            let gone = !self.maze.open(t.0, t.1) || self.tricks.shut(t) || !(0..W).contains(&t.0);
+            let hit = s.pos.distance(me) < 0.62;
+            if gone || hit {
+                self.shots.remove(k);
+                self.burst(s.pos, if s.fire { [1.0, 0.5, 0.15] } else { [0.6, 0.9, 1.0] }, 14, 4.5);
+            } else {
+                k += 1;
+            }
+            if hit && s.fire {
+                if self.hurt(s.pos) {
+                    return;
+                }
+            } else if hit && self.shield_t > 0.0 {
+                self.hurt(s.pos);
+            } else if hit {
+                self.frozen_t = FROZEN;
+                self.shake = self.shake.max(0.4);
+                self.events.push(Event::Frozen);
+            }
+        }
+        self.boss_step(dt);
+    }
+
+    /// The boss's trick: a wait, a warning anyone can see, then the trick itself.
+    fn boss_step(&mut self, dt: f32) {
+        let kind = self.boss();
+        let i = kind.slot();
+        let fit = self.boss_hp > 0 && self.boss_stage() && self.ghosts[i].state == GState::Active && !self.ghosts[i].fright && self.gift(Gift::Freeze) <= 0.0;
+        let want = if fit && kind == Boss::Shadow && self.boss_act > 0.0 { 1.0 } else { 0.0 };
+        self.dark = approach(self.dark, want, dt * 2.4);
+        if !fit {
+            self.boss_warn = 0.0;
+            if self.gift(Gift::Freeze) <= 0.0 {
+                self.boss_act = 0.0;
+            }
+            return;
+        }
+        let (gap, warn, act) = [(5.5, 0.9, 2.2), (6.5, 1.3, 0.0), (4.0, 0.7, 0.0), (7.0, 1.0, 4.5), (4.0, 0.7, 3.4)][kind as usize];
+        let pos = self.ghosts[i].pos;
+        if self.boss_act > 0.0 {
+            self.boss_act -= dt;
+            if kind == Boss::Blaze {
+                let t = tile_of(pos);
+                if self.maze.tile(t.0, t.1) == Tile::Path && !self.flames.iter().any(|f| f.0 == t) {
+                    self.flames.push((t, FLAME_TIME));
+                }
+            }
+        } else if self.boss_warn > 0.0 {
+            self.boss_warn -= dt;
+            if self.boss_warn <= 0.0 {
+                self.boss_act = act;
+                self.boss_t = gap - 0.6 * (self.boss_full() - self.boss_hp) as f32;
+                self.boss_trick(kind, i);
+            }
+        } else {
+            self.boss_t -= dt;
+            if self.boss_t <= 0.0 && (kind != Boss::Violet || self.pick_landing()) {
+                self.boss_warn = warn;
+                self.events.push(Event::BossWarn(kind));
+            }
+        }
+    }
+
+    /// Violet looks for somewhere ahead of Nubby to land: never on top of him.
+    fn pick_landing(&mut self) -> bool {
+        let me = self.player.pos;
+        let ahead = self.player.face.v();
+        for k in 0..90 {
+            let t = (1 + self.rng.range(W as usize - 2) as i32, 1 + self.rng.range(H as usize - 2) as i32);
+            let v = center(t) - me;
+            if self.maze.tile(t.0, t.1) == Tile::Path && (6.0..11.0).contains(&v.length()) && (k > 60 || v.normalize().dot(ahead) > 0.5) {
+                self.boss_spot = t;
+                return true;
+            }
+        }
+        self.boss_t = 1.0;
+        false
+    }
+
+    fn boss_trick(&mut self, kind: Boss, i: usize) {
+        self.events.push(Event::BossTrick(kind));
+        let pos = self.ghosts[i].pos;
+        let me = self.player.pos;
+        match kind {
+            Boss::Violet => {
+                let to = center(self.boss_spot);
+                if to.distance(me) < 3.5 {
+                    return; // he's walked right up to it: no pouncing
+                }
+                self.burst(pos, [0.7, 0.4, 1.0], 26, 6.0);
+                self.burst(to, [0.8, 0.5, 1.0], 26, 6.0);
+                let g = &mut self.ghosts[i];
+                g.pos = to;
+                g.decided = (-99, -99);
+                g.reverse = false;
+            }
+            Boss::Frost | Boss::Blaze => {
+                if kind == Boss::Blaze && self.boss_hp > 1 {
+                    return;
+                }
+                // down the corridor at Nubby if he's in line, else straight ahead
+                let v = me - pos;
+                let mut dir = self.ghosts[i].dir;
+                if v.x.abs() < 0.7 || v.y.abs() < 0.7 {
+                    dir = if v.x.abs() > v.y.abs() {
+                        if v.x > 0.0 { Dir::Right } else { Dir::Left }
+                    } else if v.y > 0.0 {
+                        Dir::Down
+                    } else {
+                        Dir::Up
+                    };
+                }
+                self.shots.push(Shot { pos: center(tile_of(pos)), dir, fire: kind == Boss::Blaze, t: 0.0 });
+            }
+            _ => {}
+        }
     }
 
     /// Switch on a carried shield (E / Shift / LB-RB / shield button).
@@ -1215,7 +1719,7 @@ impl Game {
                 self.burst(pos, col, 26, 7.0);
                 self.burst(centre, [0.85, 0.9, 1.0], 12, 5.0);
                 self.events.push(Event::TrapKill);
-                if g == 0 && self.boss_hp > 0 && self.boss_hit(pos) {
+                if self.is_boss(g) && self.boss_hit(pos) {
                     return;
                 }
                 continue;
@@ -1312,7 +1816,7 @@ impl Game {
                     return step;
                 }
             }
-            choose_dir(m, t, d, target, None)
+            choose_dir(&|x, y| m.open(x, y), t, d, target, None)
         });
         wrap(&mut b.pos);
         if (b.pos.x - before).abs() > 2.0 {
@@ -1464,6 +1968,208 @@ pub fn ghost_rgb(i: usize) -> [f32; 3] {
         0 => [1.0, 0.42, 0.16],
         1 => [0.72, 0.42, 1.0],
         2 => [0.78, 0.88, 1.0],
+        4 => [0.36, 0.33, 0.56],
         _ => [1.0, 0.86, 0.20],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const DT: f32 = 1.0 / 120.0;
+
+    fn at(level: u32) -> Game {
+        let mut g = Game::new(Mode::Classic, 7, false);
+        g.start_at(level);
+        g.phase = Phase::Playing;
+        g.events.clear();
+        g
+    }
+
+    /// Everybody but the boss (if there is one) stays in the pen.
+    fn alone(g: &mut Game) {
+        for i in 0..4 {
+            if !(g.boss_hp > 0 && i == g.boss_slot()) {
+                g.ghosts[i].state = GState::Pen;
+                g.ghosts[i].dots = 0;
+            }
+        }
+        g.idle_t = 0.0;
+    }
+
+    #[test]
+    fn every_level_has_its_worlds_trick() {
+        for level in 1..=25 {
+            let g = at(level);
+            let (w, _) = levels::place(level);
+            assert_eq!(g.tricks.kind, levels::TRICKS[w], "level {level}");
+            assert!(!g.tricks.spots.is_empty(), "level {level} has nothing special in it");
+            let me = tile_of(g.player.pos);
+            for s in &g.tricks.spots {
+                assert_eq!(g.maze.tile(s.tile.0, s.tile.1), Tile::Path, "level {level}: a trick outside the corridors");
+                if matches!(g.tricks.kind, Trick::Vent | Trick::Gate) {
+                    let d = (s.tile.0 - me.0).abs() + (s.tile.1 - me.1).abs();
+                    assert!(d > 2, "level {level}: a trick on top of Nubby");
+                    assert_ne!(g.maze.dot(s.tile.0, s.tile.1), 2, "level {level}: a power pill in a trap");
+                }
+            }
+            assert_eq!(g.boss_stage(), level % 5 == 0);
+            assert_eq!(g.boss_hp > 0, level % 5 == 0);
+        }
+    }
+
+    #[test]
+    fn vents_burn_and_a_shield_saves() {
+        for shield in [false, true] {
+            let mut g = at(21);
+            let s = g.tricks.spots[0].tile;
+            let mut warned = false;
+            for _ in 0..(20.0 / DT) as usize {
+                alone(&mut g);
+                g.player.pos = center(s);
+                g.player.want = Dir::None;
+                g.player.dir = Dir::None;
+                g.shield_t = if shield && !g.shield_hit { 1.0 } else { g.shield_t };
+                g.update(DT);
+                warned |= g.events.contains(&Event::VentSoon);
+                if g.phase == Phase::Dying || g.events.contains(&Event::ShieldBlock) {
+                    break;
+                }
+            }
+            assert!(warned, "the vent gave no warning");
+            assert_eq!(g.phase == Phase::Dying, !shield);
+            assert_eq!(g.events.contains(&Event::ShieldBlock), shield);
+        }
+    }
+
+    #[test]
+    fn gates_shut_and_open_again() {
+        let mut g = at(16);
+        let (mut shut, mut open) = (0, 0);
+        let mut was = vec![false; g.tricks.spots.len()];
+        for _ in 0..(30.0 / DT) as usize {
+            alone(&mut g);
+            g.phase = Phase::Playing;
+            g.player.pos = vec2(14.0, 23.5);
+            g.update(DT);
+            for (k, s) in g.tricks.spots.iter().enumerate() {
+                shut += (s.live && !was[k]) as u32;
+                open += (!s.live && was[k]) as u32;
+                was[k] = s.live;
+            }
+        }
+        assert!(shut >= 6 && open >= 4, "gates shut {shut} times and opened {open}");
+    }
+
+    #[test]
+    fn gifts_do_what_they_say() {
+        for k in levels::GIFTS {
+            let mut g = at(6);
+            alone(&mut g);
+            let here = tile_of(g.player.pos);
+            let before = g.maze.dots_left();
+            g.present = Some(Present { kind: k, tile: here, t: 0.0 });
+            g.update(DT);
+            assert!(g.events.contains(&Event::GiftTaken(k)));
+            assert!(g.gift(k) > k.secs() - 0.1);
+            match k {
+                Gift::Double => {
+                    let s = g.score;
+                    g.add_score(10);
+                    assert_eq!(g.score - s, 20);
+                }
+                Gift::Freeze => {
+                    g.ghosts[0].state = GState::Active;
+                    g.ghosts[0].pos = vec2(1.5, 1.5);
+                    let p = g.ghosts[0].pos;
+                    for _ in 0..60 {
+                        g.update(DT);
+                    }
+                    assert_eq!(g.ghosts[0].pos, p, "a frozen chaser moved");
+                }
+                Gift::Magnet => {
+                    for _ in 0..90 {
+                        g.update(DT);
+                    }
+                    assert!(before - g.maze.dots_left() > 8, "the magnet pulled {}", before - g.maze.dots_left());
+                }
+                Gift::Turbo => {}
+            }
+            // and they run out
+            for _ in 0..(k.secs() / DT) as usize + 60 {
+                alone(&mut g);
+                g.phase = if g.phase == Phase::LevelDone { break } else { Phase::Playing };
+                g.update(DT);
+            }
+            assert!(g.gift(k) <= 0.0 || g.phase == Phase::LevelDone);
+        }
+    }
+
+    #[test]
+    fn every_boss_warns_then_does_its_trick() {
+        for w in 0..5u32 {
+            let mut g = at(w * 5 + 5);
+            let b = g.boss();
+            assert_eq!(b, levels::BOSSES[w as usize]);
+            assert_eq!(g.boss_hp, b.hits());
+            // (a warning can come to nothing: a power pill scares the boss out of it)
+            let (mut warned, mut done) = (false, 0);
+            for _ in 0..(40.0 / DT) as usize {
+                alone(&mut g);
+                g.shield_t = 5.0;
+                g.shield_hit = false;
+                if g.phase != Phase::Playing {
+                    g.phase = Phase::Playing;
+                }
+                g.player.want = g.ai_dir();
+                g.update(DT);
+                for e in g.events.drain(..) {
+                    match e {
+                        Event::BossWarn(x) => {
+                            assert_eq!(x, b);
+                            warned = true;
+                        }
+                        Event::BossTrick(x) => {
+                            assert_eq!(x, b);
+                            done += 1;
+                            assert!(std::mem::take(&mut warned), "{b:?} gave no warning");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert!(done >= 2, "{b:?} did its trick {done} times in 40 seconds");
+        }
+    }
+
+    /// The demo's pilot plays a minute of every level: nobody leaves the maze or gets stuck,
+    /// and levels get finished.
+    #[test]
+    fn a_minute_of_every_level() {
+        let jobs: Vec<_> = (1..=26u32)
+            .map(|level| {
+                std::thread::spawn(move || {
+                    let mut g = at(level);
+                    g.lives = 99;
+                    let (mut eaten, mut cleared) = (0, 0);
+                    for _ in 0..(60.0 / DT) as usize {
+                        g.player.want = g.ai_dir();
+                        g.update(DT);
+                        for p in g.ghosts.iter().map(|x| x.pos).chain([g.player.pos]) {
+                            assert!(p.is_finite() && (-2.0..=30.0).contains(&p.x) && (0.0..=31.0).contains(&p.y), "level {level}: somebody left the maze at {p}");
+                        }
+                        for e in g.events.drain(..) {
+                            eaten += matches!(e, Event::Chomp) as u32;
+                            cleared += matches!(e, Event::LevelClear) as u32;
+                        }
+                    }
+                    (level, eaten, cleared)
+                })
+            })
+            .collect();
+        for j in jobs {
+            let (level, eaten, cleared) = j.join().unwrap();
+            assert!(eaten > 60 || cleared > 0, "level {level}: only {eaten} dots in a minute");
+        }
     }
 }
