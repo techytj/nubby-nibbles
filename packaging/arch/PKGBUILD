@@ -6,7 +6,7 @@ pkgdesc="Neon maze-chase arcade game starring Nubby"
 arch=('x86_64')
 url="https://github.com/techytj/nubby-nibbles"
 license=('MIT')
-depends=('alsa-lib' 'libx11' 'libxi' 'libglvnd' 'gcc-libs' 'glibc')
+depends=('alsa-lib' 'libx11' 'libxi' 'libglvnd' 'libgcc' 'glibc')
 makedepends=('cargo')
 options=('!lto' '!debug')
 
