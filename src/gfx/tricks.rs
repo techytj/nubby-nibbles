@@ -11,7 +11,9 @@ use std::f32::consts::{PI, TAU};
 
 pub struct Kit {
     chevron: MeshId,
-    pub bamboo: MeshId,
+    pub grove: Vec<MeshId>,
+    moss: MeshId,
+    rime: MeshId,
     plate: MeshId,
     grate: MeshId,
     post: MeshId,
@@ -31,31 +33,78 @@ impl Kit {
             b.at(Mat4::IDENTITY).tube(&[vec3(-0.15, 0.0, 0.30 * z), vec3(0.03, 0.0, 0.15 * z), vec3(0.17, 0.0, 0.0)], 0.045, 6);
         }
         let chevron = add(b);
-        // a tile of bamboo: canes along both walls, a few thin ones between, and leaves
-        let mut b = Builder::new();
+        // bamboo keeps to the sides of its corridor, so the lane, its pellets and whoever
+        // walks there stay in plain sight: a tall grove along the far wall and low shoots
+        // along the near one (corridors running across), or a hedge down each side leaning
+        // away from the middle (corridors running up and down). Two of each.
         let h = |i: usize| {
             let x = (i as f32 * 12.9898).sin() * 43758.547;
             x - x.floor()
         };
-        for i in 0..11 {
-            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-            let x = -0.45 + 0.9 * (i as f32 + h(i)) / 11.0;
-            let z = side * if i % 5 == 4 { 0.12 + 0.1 * h(i + 40) } else { 0.36 + 0.10 * h(i + 20) };
-            let tall = if i % 5 == 4 { 0.55 } else { 0.95 + 0.55 * h(i + 7) };
-            let tip = vec3(x + (h(i + 3) - 0.5) * 0.25, tall, z + side * 0.10);
-            b.at(Mat4::IDENTITY).fixed([0.20 + 0.14 * h(i + 1), 0.66 + 0.20 * h(i + 2), 0.12], 0.45);
-            b.rod(vec3(x, -0.02, z), tip, 0.060, 0.040, 7);
-            for k in 1..3 {
-                let q = vec3(x, 0.0, z).lerp(tip, k as f32 * 0.34);
-                b.at(Mat4::from_translation(q) * sc(0.074, 0.022, 0.074)).sphere(6, 3);
+        let mut grove = vec![];
+        for kind in 0..4usize {
+            let (across, seed) = (kind < 2, kind * 57 + 5);
+            let mut b = Builder::new();
+            for i in 0..12usize {
+                let n = seed + i * 11;
+                let u = -0.46 + 0.92 * (i as f32 + h(n)) / 12.0;
+                // root, tip, thickness
+                let (root, tip, w) = if across && i % 3 != 2 {
+                    let z = -0.40 - 0.13 * h(n + 1);
+                    (vec3(u, -0.02, z), vec3(u + (h(n + 2) - 0.5) * 0.22, 1.05 + 0.75 * h(n + 3), z - 0.16), 0.052 + 0.016 * h(n + 4))
+                } else if across {
+                    (vec3(u, -0.02, 0.47), vec3(u + (h(n + 2) - 0.5) * 0.12, 0.16 + 0.10 * h(n + 3), 0.55), 0.030)
+                } else {
+                    let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let x = side * (0.43 + 0.08 * h(n + 1));
+                    (vec3(x, -0.02, u), vec3(x + side * (0.16 + 0.16 * h(n + 2)), 0.65 + 0.55 * h(n + 3), u - 0.06), 0.046 + 0.014 * h(n + 4))
+                };
+                let shade = 0.75 + 0.45 * h(n + 5);
+                let cane = [0.20 * shade + 0.05, 0.56 * shade, 0.10 * shade];
+                let knots = if tip.y > 0.5 { 5 } else { 2 };
+                for k in 0..knots {
+                    // each joint a little narrower than the last, with a pale collar
+                    let (a, c) = (root.lerp(tip, k as f32 / knots as f32), root.lerp(tip, (k + 1) as f32 / knots as f32));
+                    let (r0, r1) = (w * (1.0 - 0.09 * k as f32), w * (0.94 - 0.09 * k as f32));
+                    b.at(Mat4::IDENTITY).fixed(cane, 0.28).rod(a, c, r0, r1, 8);
+                    b.at(Mat4::from_translation(c) * sc(r1 * 1.28, r1 * 0.42, r1 * 1.28)).fixed([0.62, 0.80, 0.34], 0.35).sphere(8, 4);
+                }
+                // sprays of long leaves off the upper joints
+                let leaves = if tip.y > 0.5 { 6 } else { 3 };
+                for k in 0..leaves {
+                    let a = h(n + 20 + k) * TAU;
+                    let q = root.lerp(tip, 1.0 - 0.13 * (k / 2) as f32);
+                    let len = if tip.y > 0.5 { 0.30 + 0.16 * h(n + 30 + k) } else { 0.15 };
+                    let g = 0.7 + 0.5 * h(n + 40 + k);
+                    // (none reach out over the lane)
+                    let mut out = vec3(a.cos(), 0.0, a.sin());
+                    if across { out.z = -out.z.abs() * if root.z > 0.0 { -1.0 } else { 1.0 } } else { out.x = out.x.abs() * root.x.signum() }
+                    let yaw = (-out.z).atan2(out.x);
+                    b.at(Mat4::from_translation(q) * Mat4::from_rotation_y(yaw) * Mat4::from_rotation_z(-1.05 - 0.5 * h(n + 50 + k)) * sc(0.016, len, 0.060)).fixed([0.16 * g, 0.74 * g, 0.13 * g], 0.40).cone(1.0, 1.0, 6);
+                }
             }
-            b.fixed([0.26, 0.90, 0.20], 0.5);
-            for k in 0..3 {
-                let a = h(i * 3 + k) * TAU;
-                b.at(Mat4::from_translation(tip - Vec3::Y * 0.12 * k as f32) * Mat4::from_rotation_y(a) * Mat4::from_rotation_z(-1.05) * sc(0.085, 0.42, 0.03)).cone(1.0, 1.0, 5);
-            }
+            grove.push(add(b));
         }
-        let bamboo = add(b);
+        // the grove's floor: moss, with fallen leaves on it
+        let mut b = Builder::new();
+        b.fixed([0.030, 0.115, 0.040], 0.85).rbox(vec3(0.5, 0.020, 0.48), 0.018, 2);
+        for i in 0..9usize {
+            let a = h(i + 90) * TAU;
+            b.at(tr(h(i + 70) * 0.84 - 0.42, 0.026, h(i + 80) * 0.80 - 0.40) * Mat4::from_rotation_y(a) * Mat4::from_rotation_z(-PI / 2.0) * sc(0.008, 0.17, 0.034)).fixed([0.10, 0.34 + 0.2 * h(i + 60), 0.07], 0.5).cone(1.0, 1.0, 5);
+        }
+        let moss = add(b);
+        // ice grown up round somebody's feet: shards leaning out, low at the front so the
+        // face stays clear
+        let mut b = Builder::new();
+        for i in 0..19usize {
+            let a = i as f32 / 19.0 * TAU + (h(i + 200) - 0.5) * 0.25;
+            let front = (a.sin() * 0.5 + 0.5).powf(0.8);
+            let tall = (0.34 + 0.62 * h(i + 210)) * (1.0 - 0.62 * front);
+            let ring = 0.62 + 0.26 * h(i + 220);
+            let w = 0.10 + 0.07 * h(i + 230);
+            b.at(tr(a.cos() * ring, -0.03, a.sin() * ring) * Mat4::from_rotation_y(-a) * Mat4::from_rotation_z(-0.20 - 0.50 * h(i + 240)) * sc(w, tall, w * 0.8)).tinted(0.9, 1.0).cone(1.0, 1.0, 5);
+        }
+        let rime = add(b);
         // a sheet of ice, one tile long
         let mut b = Builder::new();
         b.rbox(vec3(0.5, 0.035, 0.47), 0.03, 2);
@@ -120,7 +169,7 @@ impl Kit {
         }
         b.at(sc(0.12, 0.12, 0.12)).sphere(12, 8);
         let flake = add(b);
-        Kit { chevron, bamboo, plate, grate, post, magnet, bolt, flake, twice: words.into_iter().map(|w| add(w)).collect() }
+        Kit { chevron, grove, moss, rime, plate, grate, post, magnet, bolt, flake, twice: words.into_iter().map(|w| add(w)).collect() }
     }
 }
 
@@ -160,18 +209,32 @@ pub fn floor(s: &mut Scene, kit: &Kit, g: &Game, t: f32, up: f32, q: Quality) {
                 }
             }
             Trick::Bamboo => {
-                let near = (me - at).length();
-                let push = if near < 1.3 { (1.3 - near) * 0.5 } else { 0.0 };
-                let sway = (t * 1.6 + x * 0.7 + z * 0.9).sin() * 0.05 + (t * 13.0).sin() * push * 0.16;
-                let m = tr(x, 0.0, z) * turn * Mat4::from_rotation_z(sway) * Mat4::from_rotation_y(if hash(sp.tile.0 as usize * 31 + sp.tile.1 as usize) > 0.5 { PI } else { 0.0 }) * Mat4::from_scale(vec3(1.0, up * (1.0 - push * 0.35), 1.0));
-                s.put(kit.bamboo, m, Mat { rough: 0.5, rim: 0.7, soft: 0.10, glow: [0.12, 0.55, 0.12], ..Default::default() });
+                // it parts for Nubby, and closes in a little once he's hidden
+                let near = (1.0 - (me - at).length() / 1.7).max(0.0);
+                let tall = g.tricks.grown(sp);
+                let ready = sp.clock <= 0.0;
+                let sway = (t * 1.3 + x * 0.7 + z * 0.9).sin() * 0.035 + (t * 11.0 + x * 3.0).sin() * near * if g.player.moving { 0.07 } else { 0.015 };
+                let id = hash(sp.tile.0 as usize * 31 + sp.tile.1 as usize) > 0.5;
+                let lean = if sp.across { Mat4::from_rotation_z(sway) } else { Mat4::from_rotation_x(sway) };
+                s.put(kit.moss, tr(x, 0.012 * up, z) * turn, Mat { rough: 0.8, rim: 0.25, ..Default::default() });
+                if sp.clock > 0.0 && sp.clock < 0.5 && q != Quality::Lite {
+                    // ready again
+                    s.sprite(GLOW, vec3(x, 0.5, z), 2.0, [0.4, 1.5, 0.45], (sp.clock * TAU).sin().max(0.0) * 0.6);
+                }
+                s.put(kit.grove[if sp.across { 0 } else { 2 } + id as usize], tr(x, 0.0, z) * lean * Mat4::from_scale(vec3(1.0, up * tall, 1.0)), Mat { rough: 0.45, rim: 0.85, ..Default::default() });
                 if q != Quality::Lite && sp.step == 1 {
-                    s.sprite(GLOW, vec3(x, 0.25, z), 2.4, [0.2, 0.9, 0.25], 0.10);
+                    s.sprite(GLOW, vec3(x, 0.10, z), 2.2, [0.15, 0.75, 0.22], if ready { 0.14 } else { 0.03 });
+                }
+                // a leaf comes down now and then
+                let fall = (t * 0.22 + hash(sp.tile.0 as usize * 13 + sp.tile.1 as usize * 5)).fract();
+                if ready && q != Quality::Lite && fall < 0.5 {
+                    let k = fall * 2.0;
+                    s.sprite(FLAKE, vec3(x + (t * 2.0 + z).sin() * 0.22, 1.5 * (1.0 - k), z - 0.35 * (1.0 - k)), 0.10, [0.35, 1.0, 0.30], (k * PI).sin() * 0.8).turn = t * 2.0;
                 }
             }
             Trick::Ice => {
                 let m = tr(x, 0.02 * up, z) * turn * Mat4::from_scale(vec3(1.0, up, 1.0));
-                s.put(kit.plate, m, Mat { tint: [0.34, 0.70, 0.95], glow: [0.05, 0.22, 0.42], soft: 0.35, rough: 0.05, rim: 1.2, style: 3.0, ..Default::default() });
+                s.put(kit.plate, m, Mat { tint: [0.10, 0.36, 0.62], glow: [0.015, 0.085, 0.17], soft: 0.25, rough: 0.04, rim: 0.55, style: 3.0, ..Default::default() });
                 let tw = (t * 0.7 + hash(sp.tile.0 as usize * 17 + sp.tile.1 as usize)).fract();
                 if tw < 0.16 && q != Quality::Lite {
                     let k = (tw / 0.16 * PI).sin();
@@ -362,30 +425,81 @@ pub fn action(s: &mut Scene, lib: &Lib, kit: &Kit, g: &Game, t: f32) {
             s.sprite(STAR, me + vec3(a.cos() * 1.1, 1.0 + (a * 2.0).sin() * 0.2, a.sin() * 1.1), 0.38, [0.8, 1.9, 0.5], g.gift(Gift::Double).min(1.0)).turn = a;
         }
     }
-    if g.gift(Gift::Freeze) > 0.0 {
-        for gh in &g.ghosts {
-            if matches!(gh.state, crate::game::GState::Active) {
-                ice_block(s, lib, vec3(gh.pos.x, 0.0, gh.pos.y), 1.0, g.gift(Gift::Freeze).min(0.5) * 2.0);
-            }
+}
+
+/// How far somebody has turned to ice, 0..1: Nubby (4) or one of the gang.
+pub fn iced(g: &Game, who: usize) -> f32 {
+    if !matches!(g.phase, Phase::Playing | Phase::EatPause) {
+        return 0.0;
+    }
+    let (left, whole) = match who {
+        4 => (g.frozen_t, FROZEN),
+        _ if matches!(g.ghosts[who].state, crate::game::GState::Active) => (g.gift(Gift::Freeze), Gift::Freeze.secs()),
+        _ => return 0.0,
+    };
+    if left <= 0.0 {
+        0.0
+    } else if left > whole {
+        1.0
+    } else {
+        ((whole - left) * 7.0).clamp(0.12, 1.0)
+    }
+}
+
+/// Turn a figure just drawn to ice: its own shape and face, frosted over, with a trace of
+/// its colour left so you can tell who it is. Edible ones stay a deep electric blue.
+pub fn frost(items: &mut [Item], k: f32, edible: bool) {
+    let keep = if edible { 0.80 } else { 0.36 };
+    for it in items {
+        let m = &mut it.mat;
+        if m.style > 0.5 && m.style < 2.5 {
+            continue;
         }
-    }
-    if g.frozen_t > 0.0 {
-        ice_block(s, lib, me, 1.05, (g.frozen_t * 4.0).min(1.0));
-        s.light(me + Vec3::Y * 1.5, 5.0, [0.3, 0.8, 1.2], 2.0);
-    }
-    if g.hidden {
-        // a hush of leaves round him
-        for i in 0..4 {
-            let a = t * 1.1 + i as f32 * TAU / 4.0;
-            s.sprite(FLAKE, me + vec3(a.cos() * 0.9, 1.5 + (a * 1.7).sin() * 0.2, a.sin() * 0.9), 0.24, [0.2, 0.9, 0.3], 0.8).turn = a * 2.0;
+        let lum = (m.tint[0] * 0.3 + m.tint[1] * 0.55 + m.tint[2] * 0.15).clamp(0.12, 1.0);
+        let ice = [0.34 + 0.30 * lum, 0.62 + 0.30 * lum, 0.86 + 0.14 * lum];
+        for c in 0..3 {
+            m.tint[c] += (ice[c] * (1.0 - keep) + m.tint[c] * keep - m.tint[c]) * k;
+            m.glow[c] += (if edible { [0.02, 0.07, 0.42][c] } else { [0.03, 0.13, 0.22][c] } - m.glow[c]) * k;
+        }
+        m.soft += (0.5 - m.soft) * k;
+        m.rough += (0.07 - m.rough) * k;
+        m.rim += (1.5 - m.rim) * k;
+        if k > 0.5 {
+            m.style = 3.0;
         }
     }
 }
 
-fn ice_block(s: &mut Scene, lib: &Lib, at: Vec3, r: f32, k: f32) {
-    s.put(lib.box_, Mat4::from_translation(at + vec3(0.0, 0.82 * r, 0.0)) * Mat4::from_rotation_y(0.4) * Mat4::from_scale(vec3(0.86, 0.86, 0.86) * r), Mat { tint: [0.6, 0.9, 1.0], glow: [0.25, 0.8, 1.3], alpha: 0.55 * k, style: 2.0, ..Default::default() });
-    for i in 0..4 {
-        let a = i as f32 * TAU / 4.0 + 0.7;
-        s.put(lib.gem, Mat4::from_translation(at + vec3(a.cos() * 0.78, 0.22, a.sin() * 0.78) * r) * Mat4::from_rotation_z(a.cos() * 0.5) * Mat4::from_scale(vec3(0.17, 0.42, 0.17) * k.max(0.05)), Mat { tint: [0.55, 0.85, 1.0], glow: [0.1, 0.4, 0.7], rough: 0.06, rim: 1.3, style: 3.0, ..Default::default() });
+/// Nubby out of sight: glassy, the maze showing through him, lit round the edge.
+pub fn veil(s: &mut Scene, first: usize, k: f32) {
+    let a = 1.0 - 0.66 * k;
+    for mut it in s.solid.split_off(first) {
+        it.mat.alpha = a;
+        it.mat.rim += 1.7 * k;
+        s.ghost.push(it);
     }
+}
+
+/// What grows round somebody frozen: shards at the feet, cold mist, glints. `left` is the
+/// time to the thaw.
+pub fn rime(s: &mut Scene, kit: &Kit, at: Vec3, r: f32, k: f32, left: f32, t: f32, seed: usize) {
+    let grow = ease(k) * (1.0 + 0.25 * (k * PI).sin());
+    let crystal = Mat { tint: [0.60, 0.88, 1.0], glow: [0.06, 0.26, 0.44], rough: 0.05, rim: 1.5, style: 3.0, ..Default::default() };
+    s.put(kit.rime, Mat4::from_translation(at) * Mat4::from_scale(vec3(r, r * grow, r)), crystal);
+    s.sprite(GLOW, at + Vec3::Y * 0.10, r * 2.7, [0.25, 0.75, 1.25], 0.32 * k);
+    for i in 0..5 {
+        let q = (t * 0.45 + i as f32 * 0.2 + hash(seed + i)).fract();
+        let a = i as f32 * 2.4 + seed as f32;
+        s.sprite(SMOKE, at + vec3(a.cos() * r * (0.7 + q * 0.6), 0.12 + q * 0.35, a.sin() * r * (0.7 + q * 0.6)), r * (0.5 + q * 0.6), [0.55, 0.82, 1.0], (q * PI).sin() * 0.16 * k).seed = hash(seed * 7 + i);
+    }
+    for i in 0..4 {
+        let q = (t * 0.9 + hash(seed * 3 + i * 5)).fract();
+        let a = hash(seed + i * 9 + (t * 0.9 + hash(seed * 3 + i * 5)) as usize * 3) * TAU;
+        s.sprite(STAR, at + vec3(a.cos() * r * 0.75, r * (0.5 + 1.1 * hash(i + seed * 5)), a.sin() * r * 0.5 + r * 0.55), 0.42 * (q * PI).sin(), [1.1, 1.7, 2.1], 0.95 * k).turn = 0.3 + t * 0.4;
+    }
+    // light gets in at the cracks just before it breaks
+    if left < 0.6 {
+        s.sprite(GLOW, at + Vec3::Y * r, r * 2.4, [0.9, 1.5, 2.0], (1.0 - left / 0.6) * (0.4 + 0.3 * (t * 40.0).sin()));
+    }
+    s.light(at + Vec3::Y * 1.4, 4.5, [0.3, 0.8, 1.2], 1.6 * k);
 }

@@ -396,7 +396,7 @@ fn trick_icon(k: Trick, c: Vec2, r: f32, t: f32, col: Color) {
 fn worlds_page(v: &View, t: f32) {
     let more = [
         "NUBBY SHOOTS ALONG THEM. THE GANG CAN'T.",
-        "HIDE INSIDE AND THE GANG LOSES YOU.",
+        "VANISH FOR 4 SECONDS. IT GROWS BACK IN 15.",
         "FAST, BUT NO TURNING BACK. THE GANG SLIPS.",
         "THEY BUZZ, THEN NOBODY GETS THROUGH.",
         "THEY GLOW FIRST. MOVE BEFORE THEY BLAZE.",
@@ -440,7 +440,7 @@ fn bosses_page(v: &View, t: f32) {
         card(v, 7.0 + i as f32 * 4.05, 3.8, b.name(), col, &tag, how[i], |c, r| worlds::portrait(b, c, r * 1.05, t + i as f32));
     }
     let px = v.ts / 7.5;
-    for (k, line) in ["EAT A POWER PILL, THEN CATCH THE BOSS TO LAND A HIT.", "A STAR TRAP COUNTS AS A HIT TOO. DOTS AND PILLS COME BACK."].iter().enumerate() {
+    for (k, line) in ["EAT A POWER PILL, THEN CATCH THE BOSS TO LAND A HIT.", "WAIT BY A PILL AND THE BOSS PUTS IT OUT. STAR TRAPS HIT TOO."].iter().enumerate() {
         let c = v.row(14.0, 27.9 + k as f32 * 1.15);
         font::centered(line, c.x, c.y, fit(line, px * 0.66, v.ts * 24.0), Color::new(1.0, 0.9, 0.6, 0.95), 0.0);
     }

@@ -201,8 +201,9 @@ impl Stage<'_> {
         }
         let top = self.p(1.0, 26.6);
         let h = self.ts() * (1.2 + 1.6 * lines.len() as f32);
-        draw_rectangle(top.x, top.y, self.ts() * 26.0, h, Color::new(0.02, 0.02, 0.08, 0.75 * alpha));
-        draw_rectangle_lines(top.x, top.y, self.ts() * 26.0, h, self.ts() * 0.06, Color::new(0.4, 0.95, 0.8, 0.6 * alpha));
+        let r = Rect::new(top.x, top.y, self.ts() * 26.0, h);
+        crate::ui::rounded(r, self.ts() * 0.7, Color::new(0.05, 0.06, 0.13, 0.86 * alpha), Color::new(0.01, 0.01, 0.04, 0.90 * alpha));
+        crate::ui::outline(r, self.ts() * 0.7, (self.ts() * 0.06).max(1.0), Color::new(0.5, 1.0, 0.85, 0.8 * alpha), Color::new(0.4, 0.95, 0.8, 0.25 * alpha));
         for (i, l) in lines.iter().enumerate() {
             let c = self.p(14.0, 27.3 + i as f32 * 1.6);
             font::centered(l, c.x, c.y, px, Color::new(1.0, 1.0, 1.0, alpha), 0.4);
@@ -231,35 +232,82 @@ fn master(st: &Stage, x: f32, y: f32, face_left: bool, staff_angle: f32) {
     let ts = st.ts();
     let c = st.p(x, y);
     let f = if face_left { -1.0 } else { 1.0 };
-    glow(c.x, c.y, ts * 3.0, Color::new(0.5, 1.0, 0.6, 0.12));
-    // staff
+    glow(c.x, c.y, ts * 3.0, Color::new(0.5, 1.0, 0.6, 0.16));
+    render::ellipse(c + vec2(0.0, ts * 1.08), vec2(ts * 1.8, 0.0), vec2(0.0, ts * 0.32), Color::new(0.0, 0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.0, 0.65));
+    let skin = Color::new(0.52, 0.76, 0.40, 1.0);
+    let sun = Color::new(1.0, 0.92, 0.65, 1.0);
+    // staff: a gnarled branch, with a green stone in its crook
     let base = c + vec2(f * ts * 1.3, ts * 0.2);
     let dir = vec2((staff_angle).sin() * f, -(staff_angle).cos());
-    let a = base - dir * ts * 1.6;
-    let b = base + dir * ts * 2.0;
-    draw_line(a.x, a.y, b.x, b.y, ts * 0.18, Color::new(0.55, 0.36, 0.18, 1.0));
-    // shell
-    render::ellipse(c + vec2(-f * ts * 0.2, 0.0), vec2(ts * 1.2, 0.0), vec2(0.0, ts * 1.0), Color::new(0.18, 0.40, 0.22, 1.0), Color::new(0.35, 0.62, 0.35, 1.0));
-    for k in 0..3 {
-        let hx = c.x - f * ts * 0.2 + (k as f32 - 1.0) * ts * 0.62;
-        draw_poly_lines(hx, c.y - ts * 0.25, 6, ts * 0.3, 0.0, ts * 0.06, Color::new(0.62, 0.85, 0.5, 0.8));
+    let side = dir.perp();
+    let (a, b) = (base - dir * ts * 1.6, base + dir * ts * 2.0);
+    for (w, off, col) in [(0.25f32, 0.0f32, Color::new(0.16, 0.09, 0.04, 1.0)), (0.17, 0.0, Color::new(0.50, 0.31, 0.15, 1.0)), (0.05, -0.035, Color::new(0.86, 0.62, 0.36, 1.0))] {
+        let mut p = a + side * ts * off;
+        for k in 1..=8 {
+            let q = k as f32 / 8.0;
+            let n = a.lerp(b, q) + side * ts * (off + 0.05 * (q * 14.0).sin());
+            draw_line(p.x, p.y, n.x, n.y, ts * w, col);
+            draw_circle(n.x, n.y, ts * w * 0.5, col);
+            p = n;
+        }
     }
-    // belt
-    draw_rectangle(c.x - ts * 1.3, c.y + ts * 0.45, ts * 2.4, ts * 0.22, Color::new(0.85, 0.25, 0.2, 1.0));
-    // feet
-    for s in [-0.7f32, 0.5] {
-        render::ellipse(c + vec2(s * ts, ts * 0.95), vec2(ts * 0.35, 0.0), vec2(0.0, ts * 0.18), Color::new(0.55, 0.78, 0.45, 1.0), Color::new(0.6, 0.85, 0.5, 1.0));
+    glow(b.x, b.y, ts * 1.1, Color::new(0.4, 1.0, 0.55, 0.55 + 0.15 * (st.t * 3.0).sin()));
+    render::orb(b + dir * ts * 0.12, ts * 0.21, Color::new(0.25, 0.95, 0.50, 1.0), 1.0, WHITE);
+    // feet and tail
+    for s in [-0.75f32, 0.5] {
+        render::orb(c + vec2(s * ts, ts * 0.86), ts * 0.33, skin, 0.25, sun);
     }
-    // head
+    let tail = c + vec2(-f * ts * 1.35, ts * 0.55);
+    draw_triangle(tail + vec2(-f * ts * 0.45, ts * 0.12), tail + vec2(f * ts * 0.25, -ts * 0.2), tail + vec2(f * ts * 0.25, ts * 0.2), Color::new(0.38, 0.60, 0.30, 1.0));
+    // shell: a dome of plates, with a pale rim
+    let sc = c + vec2(-f * ts * 0.2, ts * 0.05);
+    let dome = |r: f32| -> Vec<Vec2> { (0..40).map(|i| i as f32 / 40.0 * std::f32::consts::TAU).map(|a| sc + vec2(a.cos() * 1.22, a.sin() * if a.sin() > 0.0 { 0.72 } else { 1.12 }) * ts * r).collect() };
+    render::solid(sc, &dome(1.07), sc, ts * 1.32, |_| Color::new(0.10, 0.20, 0.10, 1.0), 0.2, sun);
+    render::solid(sc, &dome(1.0), sc, ts * 1.24, |_| Color::new(0.24, 0.52, 0.27, 1.0), 0.7, sun);
+    for (px, py, s) in [(0.0f32, -0.42f32, 0.40f32), (-0.66, -0.20, 0.31), (0.66, -0.20, 0.31), (-0.36, 0.16, 0.24), (0.36, 0.16, 0.24)] {
+        let q = sc + vec2(px, py) * ts;
+        let hex: Vec<Vec2> = (0..6).map(|i| q + Vec2::from_angle(i as f32 * std::f32::consts::PI / 3.0) * vec2(1.0 - 0.25 * px.abs(), 0.92) * ts * s).collect();
+        render::solid(q, &hex, sc, ts * 1.24, |_| Color::new(0.36, 0.68, 0.36, 1.0), 0.9, sun);
+        render::outline(&hex, ts * 0.05, Color::new(0.10, 0.26, 0.13, 0.9));
+    }
+    // a red sash
+    for k in 0..12 {
+        let (u0, u1) = (k as f32 / 12.0 * 2.0 - 1.0, (k + 1) as f32 / 12.0 * 2.0 - 1.0);
+        let at = |u: f32| sc + vec2(u * 1.16, 0.40 + 0.12 * (1.0 - u * u)) * ts;
+        let (a, b) = (at(u0), at(u1));
+        let lit = 1.0 - 0.55 * (u0 + 0.3).abs();
+        draw_line(a.x, a.y, b.x, b.y, ts * 0.24, Color::new(0.88 * lit + 0.08, 0.20 * lit, 0.16 * lit, 1.0));
+        draw_line(a.x, a.y - ts * 0.07, b.x, b.y - ts * 0.07, ts * 0.04, Color::new(1.0, 0.62, 0.50, 0.6 * lit));
+    }
+    // neck and head
     let h = c + vec2(f * ts * 1.15, -ts * 0.55);
-    draw_circle(h.x, h.y, ts * 0.55, Color::new(0.62, 0.85, 0.5, 1.0));
-    // closed, wise eyes and big eyebrows
-    let e = h + vec2(f * ts * 0.18, -ts * 0.08);
-    draw_line(e.x - ts * 0.15, e.y, e.x + ts * 0.15, e.y, ts * 0.07, Color::new(0.1, 0.15, 0.1, 1.0));
-    draw_line(e.x - ts * 0.25, e.y - ts * 0.18, e.x + ts * 0.25, e.y - ts * 0.24, ts * 0.12, WHITE);
-    // beard
-    let sway = (st.t * 2.0).sin() * ts * 0.1;
-    draw_triangle(h + vec2(-ts * 0.3, ts * 0.25), h + vec2(ts * 0.3, ts * 0.25), h + vec2(f * ts * 0.1 + sway, ts * 1.3), WHITE);
+    render::orb(c + vec2(f * ts * 0.88, -ts * 0.12), ts * 0.36, Color::new(0.40, 0.62, 0.32, 1.0), 0.1, sun);
+    render::orb(h, ts * 0.56, skin, 0.55, sun);
+    // closed, wise eyes under big eyebrows
+    for s in [-0.12f32, 0.30] {
+        let e = h + vec2(f * ts * s, -ts * 0.06);
+        for k in 0..5 {
+            let at = |k: usize| e + vec2((k as f32 / 2.5 - 1.0) * 0.13, 0.05 * (1.0 - (k as f32 / 2.5 - 1.0).powi(2))) * ts;
+            draw_line(at(k).x, at(k).y, at(k + 1).x, at(k + 1).y, ts * 0.05, Color::new(0.08, 0.16, 0.07, 1.0));
+        }
+        render::ellipse(e + vec2(0.0, -ts * 0.17), vec2(0.96, -0.10 * f) * ts * 0.20, vec2(0.10 * f, 0.96) * ts * 0.085, Color::new(0.80, 0.84, 0.90, 1.0), WHITE);
+    }
+    // a long beard, in locks
+    let sway = (st.t * 2.0).sin() * 0.1;
+    for k in [0usize, 4, 1, 3, 2] {
+        let u = k as f32 / 4.0 * 2.0 - 1.0;
+        let root = h + vec2(u * 0.30 + f * 0.05, 0.26 - 0.05 * u * u) * ts;
+        let len = 1.12 - 0.42 * u.abs();
+        let lock: Vec<Vec2> = (0..=16)
+            .map(|i| {
+                let (s, q) = if i <= 8 { (1.0, i as f32 / 8.0) } else { (-1.0, (16 - i) as f32 / 8.0) };
+                let w = 0.17 * (1.0 - q).powf(0.7);
+                root + vec2(s * w + (sway + f * 0.08 - u * 0.18) * q * q, len * q) * ts
+            })
+            .collect();
+        render::fan_fill(root + vec2(0.0, len * 0.3) * ts, &lock, WHITE, Color::new(0.70, 0.76, 0.86, 1.0));
+    }
+    render::orb(h + vec2(f * ts * 0.44, ts * 0.10), ts * 0.09, Color::new(0.44, 0.66, 0.34, 1.0), 0.4, sun);
 }
 
 fn trophy(st: &Stage, x: f32, y: f32) {
@@ -270,12 +318,43 @@ fn trophy(st: &Stage, x: f32, y: f32) {
     let c = st.p(x, y);
     let gold = Color::new(1.0, 0.82, 0.2, 1.0);
     glow(c.x, c.y, ts * 3.0, Color::new(1.0, 0.85, 0.3, 0.35));
-    render::ellipse(c, vec2(ts * 0.9, 0.0), vec2(0.0, ts * 0.8), gold, Color::new(1.0, 0.95, 0.6, 1.0));
-    draw_rectangle(c.x - ts * 0.15, c.y + ts * 0.6, ts * 0.3, ts * 0.7, gold);
-    draw_rectangle(c.x - ts * 0.6, c.y + ts * 1.2, ts * 1.2, ts * 0.3, gold);
+    // handles behind, then the foot, the stem and the cup
+    let dark = Color::new(0.55, 0.32, 0.03, 1.0);
     for s in [-1.0f32, 1.0] {
-        draw_circle_lines(c.x + s * ts * 0.95, c.y - ts * 0.1, ts * 0.35, ts * 0.12, gold);
+        for (w, col) in [(0.19f32, dark), (0.13, gold), (0.045, Color::new(1.0, 0.97, 0.75, 1.0))] {
+            draw_circle_lines(c.x + s * ts * 0.88, c.y - ts * 0.20, ts * 0.36, ts * w, col);
+        }
     }
+    let part = |y0: f32, y1: f32, w: &dyn Fn(f32) -> f32| {
+        // turned metal: the light runs down it in bands
+        const N: usize = 14;
+        const M: usize = 12;
+        let (mut vs, mut ix) = (vec![], vec![]);
+        for i in 0..=M {
+            let q = i as f32 / M as f32;
+            for j in 0..=N {
+                let u = j as f32 / N as f32 * 2.0 - 1.0;
+                let l = 0.30 + 0.45 * (1.0 - (u + 0.25).powi(2)).max(0.0) + 0.75 * (-((u + 0.42) / 0.13).powi(2)).exp() + 0.35 * (-((u - 0.72) / 0.10).powi(2)).exp();
+                let k = |b: f32| (b * l + 0.45 * (l - 1.0).max(0.0)).min(1.0);
+                vs.push(Vertex::new(c.x + u * w(q) * ts, c.y + (y0 + (y1 - y0) * q) * ts, 0.0, 0.0, 0.0, Color::new(k(1.0), k(0.78), k(0.22), 1.0)));
+            }
+        }
+        for i in 0..M {
+            for j in 0..N {
+                let a = (i * (N + 1) + j) as u16;
+                let b = a + N as u16 + 1;
+                ix.extend_from_slice(&[a, a + 1, b + 1, a, b + 1, b]);
+            }
+        }
+        draw_mesh(&Mesh { vertices: vs, indices: ix, texture: None });
+    };
+    part(0.62, 1.22, &|q| 0.13 + 0.16 * (q * 2.0 - 1.0).powi(2));
+    part(1.18, 1.46, &|q| 0.44 + 0.22 * q);
+    part(-0.80, 0.74, &|q| 0.92 * (1.0 - q.powf(2.6)).max(0.0).sqrt() + 0.10);
+    render::ellipse(c - vec2(0.0, ts * 0.80), vec2(ts * 1.03, 0.0), vec2(0.0, ts * 0.17), Color::new(1.0, 0.92, 0.55, 1.0), Color::new(0.45, 0.26, 0.03, 1.0));
+    // a star on the front
+    let star: Vec<Vec2> = (0..10).map(|i| c + Vec2::from_angle(-std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0) * ts * if i % 2 == 0 { 0.36 } else { 0.16 } - vec2(0.0, ts * 0.12)).collect();
+    render::fan_fill(c - vec2(0.0, ts * 0.12), &star, WHITE, Color::new(1.0, 0.90, 0.50, 1.0));
 }
 
 fn confetti(st: &Stage, start: f32) {
@@ -300,70 +379,65 @@ fn confetti(st: &Stage, start: f32) {
 
 // ------------------------------------------------------------ backgrounds
 
+/// Back wall and floor across the whole screen.
 fn sky(st: &Stage, top: Color, bottom: Color) {
-    let a = st.p(0.0, 2.6);
-    let b = st.p(28.0, GROUND + 1.0);
-    gradient_rect(a.x, a.y, b.x - a.x, b.y - a.y, top, bottom);
-    let g = st.p(0.0, GROUND + 1.0);
-    let e = st.p(28.0, 34.0);
-    gradient_rect(g.x, g.y, e.x - g.x, e.y - g.y, Color::new(0.08, 0.06, 0.16, 1.0), Color::new(0.03, 0.02, 0.07, 1.0));
-    draw_line(g.x, g.y, e.x, g.y, st.ts() * 0.12, Color::new(0.4, 0.95, 0.8, 0.8));
+    let (w, h, y) = (screen_width(), screen_height(), st.p(0.0, GROUND + 1.0).y);
+    gradient_rect(0.0, 0.0, w, y, top, bottom);
+    let k = |c: Color, m: f32| Color::new(c.r * m, c.g * m, c.b * m, 1.0);
+    gradient_rect(0.0, y, w, h - y, k(bottom, 0.85), k(top, 0.35));
+    gradient_rect(0.0, y, w, st.ts() * 0.10, Color::new(1.0, 1.0, 1.0, 0.45), Color::new(1.0, 1.0, 1.0, 0.0));
+}
+
+/// One of the worlds, its horizon where the actors stand.
+fn world(st: &Stage, place: usize) {
+    crate::scenery::draw(place, st.p(0.0, GROUND + 0.4).y, get_time() as f32);
+    let y = st.p(0.0, GROUND + 0.9).y;
+    gradient_rect(0.0, y, screen_width(), screen_height() - y, Color::new(0.0, 0.0, 0.01, 0.10), Color::new(0.0, 0.0, 0.01, 0.75));
 }
 
 fn city(st: &Stage) {
     if st.set(|_| {}) {
         return;
     }
-    sky(st, Color::new(0.05, 0.03, 0.18, 1.0), Color::new(0.30, 0.08, 0.35, 1.0));
-    for i in 0..9u32 {
-        let x = i as f32 * 3.2 - 0.5;
-        let h = 5.0 + hash(i) * 8.0;
-        let a = st.p(x, GROUND + 1.0 - h);
-        let w = st.ts() * (2.4 + hash(i + 9) * 0.6);
-        draw_rectangle(a.x, a.y, w, h * st.ts(), Color::new(0.06, 0.05, 0.14, 1.0));
-        for wy in 0..(h as i32 - 1) {
-            for wx in 0..2 {
-                if hash(i * 31 + wy as u32 * 7 + wx) > 0.45 {
-                    let p = st.p(x + 0.5 + wx as f32 * 1.0, GROUND + 1.0 - h + 0.8 + wy as f32);
-                    draw_rectangle(p.x, p.y, st.ts() * 0.45, st.ts() * 0.45, Color::new(1.0, 0.85, 0.45, 0.65));
-                }
-            }
-        }
-    }
+    world(st, 0);
 }
 
 fn alley(st: &Stage) {
     if st.set(|_| {}) {
         return;
     }
-    sky(st, Color::new(0.02, 0.02, 0.07, 1.0), Color::new(0.06, 0.04, 0.12, 1.0));
-    for i in 0..14 {
-        for j in 0..9 {
-            let off = if j % 2 == 0 { 0.0 } else { 1.0 };
-            let p = st.p(i as f32 * 2.0 + off, 6.0 + j as f32 * 1.9);
-            draw_rectangle_lines(p.x, p.y, st.ts() * 2.0, st.ts() * 1.9, 1.0, Color::new(0.25, 0.18, 0.35, 0.5));
+    sky(st, Color::new(0.030, 0.020, 0.070, 1.0), Color::new(0.115, 0.070, 0.170, 1.0));
+    let (ts, l) = (st.ts(), st.p(14.0, 8.0));
+    let (left, n) = (st.p(0.0, 0.0).x, (screen_width() / (ts * 2.0)) as i32 + 3);
+    let first = -((left / (ts * 2.0)) as i32) - 2;
+    // brickwork, brighter where the lamp reaches it
+    for j in 0..13 {
+        let off = if j % 2 == 0 { 0.0 } else { 1.0 };
+        for i in first..first + n {
+            let p = st.p(i as f32 * 2.0 + off, 3.0 + j as f32 * 1.6);
+            let near = (1.0 - vec2(p.x + ts, p.y).distance(l) / (ts * 15.0)).max(0.0);
+            let v = 0.7 + 0.5 * hash((i + 90) as u32 * 31 + j as u32);
+            let k = |m: f32| Color::new((0.070 + 0.40 * near * near) * v * m, (0.040 + 0.22 * near * near) * v * m, (0.100 + 0.10 * near) * v * m, 1.0);
+            gradient_rect(p.x + ts * 0.05, p.y + ts * 0.05, ts * 1.90, ts * 1.50, k(1.15), k(0.75));
+            gradient_rect(p.x + ts * 0.05, p.y + ts * 0.05, ts * 1.90, (ts * 0.06).max(1.0), k(1.9), k(1.5));
         }
     }
-    let l = st.p(14.0, 8.0);
-    glow(l.x, l.y, st.ts() * 5.0, Color::new(1.0, 0.8, 0.4, 0.25));
-    draw_circle(l.x, l.y, st.ts() * 0.4, Color::new(1.0, 0.9, 0.6, 1.0));
+    // the lamp and the cone of light under it
+    let g = st.p(14.0, GROUND + 1.0).y;
+    let v = |x: f32, y: f32, a: f32| Vertex::new(x, y, 0.0, 0.0, 0.0, Color::new(1.0, 0.82, 0.45, a));
+    draw_mesh(&Mesh { vertices: vec![v(l.x - ts * 0.5, l.y, 0.42), v(l.x + ts * 0.5, l.y, 0.42), v(l.x + ts * 8.0, g, 0.0), v(l.x, g, 0.16), v(l.x - ts * 8.0, g, 0.0)], indices: vec![0, 1, 3, 1, 2, 3, 0, 3, 4], texture: None });
+    render::ellipse(vec2(l.x, g + ts * 0.6), vec2(ts * 8.0, 0.0), vec2(0.0, ts * 1.1), Color::new(1.0, 0.75, 0.35, 0.0), Color::new(1.0, 0.85, 0.5, 0.40));
+    draw_line(l.x, 0.0, l.x, l.y - ts * 0.5, ts * 0.12, Color::new(0.03, 0.02, 0.05, 1.0));
+    draw_triangle(vec2(l.x - ts * 1.1, l.y), vec2(l.x + ts * 1.1, l.y), vec2(l.x, l.y - ts * 1.1), Color::new(0.06, 0.05, 0.09, 1.0));
+    glow(l.x, l.y, ts * 3.2, Color::new(1.0, 0.85, 0.5, 0.75));
+    render::ellipse(l + vec2(0.0, ts * 0.1), vec2(ts * 0.5, 0.0), vec2(0.0, ts * 0.34), Color::new(1.0, 0.85, 0.5, 1.0), WHITE);
 }
 
 fn garden(st: &Stage) {
     if st.set(|_| {}) {
         return;
     }
-    sky(st, Color::new(0.03, 0.05, 0.16, 1.0), Color::new(0.10, 0.18, 0.30, 1.0));
-    let m = st.p(22.0, 7.0);
-    glow(m.x, m.y, st.ts() * 5.0, Color::new(1.0, 1.0, 0.85, 0.25));
-    draw_circle(m.x, m.y, st.ts() * 1.6, Color::new(1.0, 0.97, 0.85, 1.0));
-    // distant dojo roof
-    let a = st.p(2.0, 15.0);
-    let b = st.p(12.0, 15.0);
-    let top = st.p(7.0, 12.5);
-    draw_triangle(a, b, top, Color::new(0.08, 0.06, 0.16, 1.0));
-    let w = st.p(3.0, 15.0);
-    draw_rectangle(w.x, w.y, st.ts() * 8.0, st.ts() * (GROUND + 1.0 - 15.0), Color::new(0.07, 0.05, 0.13, 1.0));
+    world(st, 1);
 }
 
 fn arena(st: &Stage) {
@@ -371,14 +445,32 @@ fn arena(st: &Stage) {
         return;
     }
     sky(st, Color::new(0.04, 0.02, 0.10, 1.0), Color::new(0.12, 0.04, 0.16, 1.0));
-    // crowd
-    for i in 0..56u32 {
-        let x = (i % 28) as f32 + 0.5;
-        let y = 14.5 + (i / 28) as f32 * 1.4 + ((st.t * 6.0 + i as f32).sin() * 0.15);
-        let p = st.p(x, y);
-        let c = [0.5, 0.35, 0.65][i as usize % 3];
-        draw_circle(p.x, p.y, st.ts() * 0.45, Color::new(c, 0.25, 0.55, 1.0));
+    // spotlights, and a crowd in the dark, all the way across
+    let (ts, w) = (st.ts(), screen_width());
+    let floor = st.p(0.0, GROUND + 1.0).y;
+    for i in 0..6 {
+        let x = w * (i as f32 + 0.5) / 6.0;
+        let to = x + (st.t * 0.8 + i as f32 * 1.7).sin() * w * 0.12;
+        let k = [Color::new(1.0, 0.35, 0.65, 0.22), Color::new(0.35, 0.8, 1.0, 0.22), Color::new(1.0, 0.8, 0.35, 0.20)][i % 3];
+        let v = |x: f32, y: f32, a: f32| Vertex::new(x, y, 0.0, 0.0, 0.0, Color { a, ..k });
+        draw_mesh(&Mesh { vertices: vec![v(x, 0.0, k.a * 2.0), v(to + ts * 3.0, floor, 0.0), v(to, floor, k.a * 0.5), v(to - ts * 3.0, floor, 0.0)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
+        glow(x, 0.0, ts * 2.4, Color { a: 0.7, ..k });
     }
+    for row in 0..5u32 {
+        let r = ts * (0.52 + 0.10 * row as f32);
+        let step = r * 1.9;
+        for i in 0..(w / step) as u32 + 2 {
+            let id = i * 7 + row * 131;
+            let hop = (st.t * (5.0 + 2.0 * hash(id)) + id as f32).sin().max(0.0) * ts * 0.28;
+            let (x, y) = ((i as f32 + 0.5 * (row % 2) as f32) * step, st.p(0.0, 14.6 + row as f32 * 1.75).y - hop);
+            let m = 0.30 + 0.13 * row as f32;
+            let base = [Color::new(0.75, 0.35, 0.85, 1.0), Color::new(0.35, 0.55, 0.95, 1.0), Color::new(0.95, 0.45, 0.50, 1.0)][(hash(id + 3) * 2.99) as usize];
+            let (hi, lo) = (Color::new(base.r * m, base.g * m, base.b * m, 1.0), Color::new(base.r * m * 0.3, base.g * m * 0.3, base.b * m * 0.4, 1.0));
+            render::ellipse(vec2(x, y + r * 1.9), vec2(r * 1.05, 0.0), vec2(0.0, r * 1.5), lo, lo);
+            render::ellipse(vec2(x, y), vec2(r * 0.72, 0.0), vec2(0.0, r * 0.76), lo, hi);
+        }
+    }
+    gradient_rect(0.0, st.p(0.0, 20.5).y, w, floor - st.p(0.0, 20.5).y, Color::new(0.02, 0.0, 0.05, 0.0), Color::new(0.02, 0.0, 0.05, 0.85));
     // banner
     let b = st.p(6.0, 9.5);
     draw_rectangle(b.x, b.y, st.ts() * 16.0, st.ts() * 2.6, Color::new(0.5, 0.06, 0.12, 1.0));
@@ -386,8 +478,7 @@ fn arena(st: &Stage) {
     let c = st.p(14.0, 10.25);
     font::centered("NEON CUP", c.x, c.y, st.ts() / 7.5 * 1.4, Color::new(1.0, 0.85, 0.3, 1.0), 1.0);
     // ring mat
-    let m = st.p(1.0, GROUND + 0.9);
-    draw_rectangle(m.x, m.y, st.ts() * 26.0, st.ts() * 0.5, Color::new(0.2, 0.55, 0.75, 1.0));
+    gradient_rect(0.0, floor - ts * 0.1, w, ts * 0.55, Color::new(0.35, 0.85, 1.0, 1.0), Color::new(0.06, 0.25, 0.45, 1.0));
 }
 
 // ------------------------------------------------------------------ acts
@@ -533,13 +624,21 @@ fn act3(st: &Stage) {
         if st.set(|s| s.rake(x, fx)) {
             return act3_words(st);
         }
+        // the raked bed, edged with stones
+        let (sa, sb) = (st.p(-1.0, GROUND + 0.75), st.p(29.0, GROUND + 4.3));
+        crate::ui::rounded(Rect::new(sa.x, sa.y, sb.x - sa.x, sb.y - sa.y), st.ts() * 1.2, Color::new(0.62, 0.60, 0.47, 1.0), Color::new(0.27, 0.27, 0.24, 1.0));
+        for i in 0..31 {
+            let q = st.p(-0.9 + i as f32, GROUND + 0.85 + hash(i + 5) * 0.12);
+            let r = st.ts() * (0.36 + 0.20 * hash(i));
+            render::ellipse(q, vec2(r, 0.0), vec2(0.0, r * 0.62), Color::new(0.10, 0.14, 0.15, 1.0), Color::new(0.42, 0.50, 0.48, 1.0));
+        }
         for row in 0..3 {
             let yy = GROUND + 1.6 + row as f32 * 0.9;
             let mut prev = st.p(1.0, yy);
             for i in 1..=52 {
                 let xx = 1.0 + i as f32 * 0.5;
                 let p = st.p(xx, yy + (xx * 1.6 + row as f32).sin() * 0.25);
-                draw_line(prev.x, prev.y, p.x, p.y, st.ts() * 0.08, Color::new(0.85, 0.8, 0.6, 0.6));
+                draw_line(prev.x, prev.y, p.x, p.y, st.ts() * 0.08, Color::new(0.20, 0.19, 0.15, 0.75));
                 prev = p;
             }
         }
@@ -727,11 +826,26 @@ fn dojo(st: &Stage) {
         return;
     }
     sky(st, Color::new(0.10, 0.02, 0.04, 1.0), Color::new(0.30, 0.08, 0.06, 1.0));
-    // back wall panels
-    for i in 0..7u32 {
-        let a = st.p(i as f32 * 4.0 + 0.3, 5.0);
-        draw_rectangle_lines(a.x, a.y, st.ts() * 3.4, st.ts() * 15.0, st.ts() * 0.1, Color::new(0.55, 0.22, 0.12, 0.5));
+    // paper screens, lit from behind, between dark posts, all the way across
+    let (ts, w) = (st.ts(), screen_width());
+    let (top, foot) = (st.p(0.0, 4.6).y, st.p(0.0, GROUND + 0.5).y);
+    let mid = st.p(14.0, 0.0).x;
+    let n = (w / 2.0 / (ts * 4.0)) as i32 + 1;
+    for i in -n..=n {
+        let x = mid + i as f32 * ts * 4.0;
+        let k = 0.85 + 0.15 * (st.t * 2.0 + i as f32 * 1.3).sin();
+        gradient_rect(x - ts * 1.75, top, ts * 3.5, foot - top, Color::new(0.52 * k, 0.17 * k, 0.05, 1.0), Color::new(0.95 * k, 0.45 * k, 0.14, 1.0));
+        let bar = Color::new(0.10, 0.025, 0.020, 1.0);
+        for q in 1..3 {
+            draw_rectangle(x - ts * 1.75 + ts * 3.5 * q as f32 / 3.0 - ts * 0.05, top, ts * 0.10, foot - top, bar);
+        }
+        for q in 1..6 {
+            draw_rectangle(x - ts * 1.75, top + (foot - top) * q as f32 / 6.0, ts * 3.5, ts * 0.10, bar);
+        }
+        gradient_rect(x + ts * 1.75, 0.0, ts * 0.25, foot, Color::new(0.20, 0.03, 0.02, 1.0), Color::new(0.36, 0.06, 0.03, 1.0));
+        gradient_rect(x + ts * 2.0, 0.0, ts * 0.25, foot, Color::new(0.10, 0.015, 0.012, 1.0), Color::new(0.18, 0.03, 0.02, 1.0));
     }
+    gradient_rect(0.0, 0.0, w, top, Color::new(0.045, 0.010, 0.012, 1.0), Color::new(0.13, 0.025, 0.018, 1.0));
     // hanging lanterns
     for i in 0..5u32 {
         let x = 2.5 + i as f32 * 5.75;
@@ -748,8 +862,9 @@ fn dojo(st: &Stage) {
     let c = st.p(14.0, 10.25);
     font::centered("EMBER DOJO", c.x, c.y, st.ts() / 7.5 * 1.4, Color::new(1.0, 0.55, 0.2, 1.0), 1.0);
     // wooden floor boards
-    let m = st.p(0.0, GROUND + 0.9);
-    draw_rectangle(m.x, m.y, st.ts() * 28.0, st.ts() * 0.5, Color::new(0.55, 0.32, 0.15, 1.0));
+    let y = st.p(0.0, GROUND + 0.5).y;
+    gradient_rect(0.0, y, w, ts * 0.5, Color::new(0.80, 0.45, 0.20, 1.0), Color::new(0.36, 0.15, 0.06, 1.0));
+    gradient_rect(0.0, y + ts * 0.5, w, screen_height() - y, Color::new(0.30, 0.10, 0.04, 1.0), Color::new(0.03, 0.008, 0.008, 1.0));
 }
 
 /// After the final boss: Blaze's fire burns out, the Ember Gang bows, Master

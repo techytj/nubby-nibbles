@@ -333,6 +333,15 @@ pub fn message(g: &Game, st: &Stage) {
 /// Points floating up from what was caught.
 pub fn popups(g: &Game, st: &Stage) {
     let ts = st.tile();
+    // the gang has lost him
+    if g.hidden && g.phase == crate::game::Phase::Playing {
+        for (i, gh) in g.ghosts.iter().enumerate() {
+            if gh.state == crate::game::GState::Active && !gh.fright && g.gift(crate::levels::Gift::Freeze) <= 0.0 {
+                let s = st.on_screen(gh.pos, 2.2 + (g.time * 4.0 + i as f32).sin() * 0.12);
+                font::centered("?", s.x, s.y - ts * 0.6, ts * 0.17, Color::new(0.62, 1.0, 0.55, 1.0), 1.3);
+            }
+        }
+    }
     for p in &g.popups {
         let rise = if p.ghost { 0.0 } else { (2.0 - p.t) * 0.7 };
         let s = st.on_screen(p.pos, 1.1 + rise);

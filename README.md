@@ -8,7 +8,7 @@ belts on the way from white to black.
 
 - **Story Mode**: five worlds, 25 mazes that are all different, story scenes
   between the worlds and an ending. You can start from any world you've reached.
-- **A trick in every world**: boost strips in Neon City, bamboo to hide in in
+- **A trick in every world**: boost strips in Neon City, bamboo to vanish in in
   the Jade Garden, slippery ice in the Frost Temple, lightning gates on Thunder
   Peak and fire vents in the Ember Dojo.
 - **Five bosses**, each with a move of its own to learn.
@@ -84,7 +84,10 @@ a link to the download page instead. Nothing is sent except the request itself.
 The game picks how much detail your graphics can handle. On Android TV it also
 watches its own frame rate: if the TV box can't hold 60 frames per second it
 drops to lighter graphics, and if that isn't enough it plays in the Classic look
-and hides the Look setting.
+and hides the Look setting. Streaming sticks and boxes with graphics chips known
+to be too slow (a Chromecast or Fire TV stick, say) go straight to Classic, and so
+does a PC with no graphics driver. It decides this once, in the first minutes of play,
+and remembers it for good.
 
 Settings → FPS shows a frame-rate counter (also Ctrl+Shift+F).
 `nubby-nibbles --bench [seconds]` plays the title, Story and Random with vsync

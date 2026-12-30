@@ -46,12 +46,13 @@ pub struct Palette {
 pub fn palette(i: usize) -> Palette {
     let c = |r: f32, g: f32, b: f32| Color::new(r, g, b, 1.0);
     match i % 6 {
-        0 => Palette { wall: c(0.85, 0.30, 1.0), wall2: c(0.95, 0.78, 1.0), fill: c(0.20, 0.04, 0.30), dot: c(1.0, 0.90, 0.70) },
-        1 => Palette { wall: c(1.0, 0.30, 0.45), wall2: c(1.0, 0.75, 0.80), fill: c(0.28, 0.04, 0.12), dot: c(0.85, 0.95, 1.0) },
-        2 => Palette { wall: c(1.0, 0.60, 0.15), wall2: c(1.0, 0.88, 0.60), fill: c(0.30, 0.12, 0.02), dot: c(0.90, 1.0, 0.95) },
-        3 => Palette { wall: c(0.20, 0.90, 0.80), wall2: c(0.75, 1.0, 0.95), fill: c(0.02, 0.20, 0.20), dot: c(1.0, 0.90, 0.75) },
-        4 => Palette { wall: c(1.0, 0.85, 0.25), wall2: c(1.0, 0.97, 0.75), fill: c(0.25, 0.18, 0.02), dot: c(0.95, 0.85, 1.0) },
-        _ => Palette { wall: c(0.45, 1.0, 0.40), wall2: c(0.85, 1.0, 0.80), fill: c(0.05, 0.22, 0.06), dot: c(1.0, 0.85, 0.90) },
+        // the five worlds' own colours, and a spare for Random Maze
+        0 => Palette { wall: c(0.85, 0.30, 1.0), wall2: c(0.97, 0.82, 1.0), fill: c(0.24, 0.05, 0.36), dot: c(1.0, 0.90, 0.70) },
+        1 => Palette { wall: c(0.15, 0.95, 0.52), wall2: c(0.78, 1.0, 0.88), fill: c(0.02, 0.25, 0.13), dot: c(1.0, 0.95, 0.75) },
+        2 => Palette { wall: c(0.25, 0.72, 1.0), wall2: c(0.84, 0.97, 1.0), fill: c(0.04, 0.20, 0.36), dot: c(0.92, 0.98, 1.0) },
+        3 => Palette { wall: c(0.47, 0.42, 1.0), wall2: c(0.86, 0.85, 1.0), fill: c(0.11, 0.09, 0.34), dot: c(1.0, 0.95, 0.65) },
+        4 => Palette { wall: c(1.0, 0.47, 0.10), wall2: c(1.0, 0.88, 0.66), fill: c(0.33, 0.09, 0.03), dot: c(1.0, 0.92, 0.72) },
+        _ => Palette { wall: c(1.0, 0.30, 0.50), wall2: c(1.0, 0.82, 0.88), fill: c(0.30, 0.04, 0.13), dot: c(0.88, 0.96, 1.0) },
     }
 }
 
@@ -179,7 +180,7 @@ pub fn shape_glow(pts: &[Vec2], width: f32, c: Color) {
 
 /// Fill a polygon that is star-shaped around `centre` with a gradient from
 /// `inner` (at the centre) to `outer` (at the outline).
-fn fan_fill(centre: Vec2, pts: &[Vec2], inner: Color, outer: Color) {
+pub fn fan_fill(centre: Vec2, pts: &[Vec2], inner: Color, outer: Color) {
     let mut verts = vec![Vertex::new(centre.x, centre.y, 0.0, 0.0, 0.0, inner)];
     for p in pts {
         verts.push(Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, outer));
@@ -192,8 +193,99 @@ fn fan_fill(centre: Vec2, pts: &[Vec2], inner: Color, outer: Color) {
     draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
 }
 
+/// The colour of a glossy surface facing `n` (x right, y down, z toward us), lit from the
+/// upper left, with cool light off the sky and `bounce` coming up from below.
+pub fn shine(base: Color, n: Vec3, gloss: f32, bounce: Color) -> Color {
+    let l = vec3(-0.45, -0.66, 0.60);
+    let half = vec3(-0.25, -0.37, 0.895);
+    let d = ((n.dot(l) + 0.30) / 1.30).max(0.0);
+    let spec = n.dot(half).max(0.0).powi(38) * gloss;
+    let edge = (1.0 - n.z).max(0.0).powi(3);
+    let up = (0.5 - 0.5 * n.y).max(0.0);
+    let one = |b: f32, sky: f32, bo: f32| (b * (0.50 + 0.14 * up + 0.62 * d * d) + spec + edge * (up * sky * 0.55 + (1.0 - up) * bo * 0.55)).min(1.0);
+    Color::new(one(base.r, 0.75, bounce.r), one(base.g, 0.90, bounce.g), one(base.b, 1.0, bounce.b), base.a)
+}
+
+/// Set on slow hardware: the same pictures from fewer triangles.
+pub static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn lean() -> bool {
+    LEAN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+thread_local! {
+    static BAKED: std::cell::RefCell<Vec<(u64, RenderTarget)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Draw the whole screen from a picture of what `draw` draws, made the first time and
+/// whenever `key` (or the screen's size) changes. Two are kept: the maze, and its flash.
+fn baked(key: u64, draw: impl Fn()) {
+    let dpi = screen_dpi_scale();
+    let (w, h) = (screen_width(), screen_height());
+    let px = ((w * dpi).round().max(1.0) as u32, (h * dpi).round().max(1.0) as u32);
+    let key = key ^ ((px.0 as u64) << 32 | px.1 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let have = BAKED.with(|b| b.borrow().iter().find(|(k, _)| *k == key).map(|(_, rt)| rt.clone()));
+    let rt = have.unwrap_or_else(|| {
+        // (the older of the two makes room first: they're as big as the screen)
+        let spare = BAKED.with(|b| if b.borrow().len() >= 2 { b.borrow_mut().pop().map(|(_, rt)| rt) } else { None });
+        let rt = spare.filter(|rt| rt.texture.size() == vec2(px.0 as f32, px.1 as f32)).unwrap_or_else(|| render_target(px.0, px.1));
+        rt.texture.set_filter(FilterMode::Linear);
+        push_camera_state();
+        set_camera(&Camera2D { render_target: Some(rt.clone()), ..Camera2D::from_display_rect(Rect::new(0.0, 0.0, w, h)) });
+        clear_background(BLACK);
+        draw();
+        pop_camera_state();
+        BAKED.with(|b| b.borrow_mut().insert(0, (key, rt.clone())));
+        rt
+    });
+    draw_texture_ex(&rt.texture, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), flip_y: true, ..Default::default() });
+}
+
+/// Fill the outline `pts` (star-shaped round `hub`) as if it were round: a ball of radius
+/// `r` about `c`, lit.
+pub fn solid(hub: Vec2, pts: &[Vec2], c: Vec2, r: f32, base: impl Fn(Vec2) -> Color, gloss: f32, bounce: Color) {
+    // (fewer on a box that can't run the new look: it needs Classic to be quick)
+    let rings: usize = if lean() { 4 } else { 9 };
+    let n = pts.len();
+    let at = |p: Vec2| {
+        let q = (p - c) / r;
+        let m = q.length_squared().min(0.985);
+        let q = q.normalize_or_zero() * m.sqrt();
+        let k = shine(base(p), vec3(q.x, q.y, (1.0 - m).sqrt()), gloss, bounce);
+        Vertex::new(p.x, p.y, 0.0, 0.0, 0.0, k)
+    };
+    let mut verts = Vec::with_capacity(n * rings + 1);
+    verts.push(at(hub));
+    for k in 1..=rings {
+        let q = 1.0 - (1.0 - k as f32 / rings as f32).powf(1.5);
+        verts.extend(pts.iter().map(|p| at(hub + (*p - hub) * q)));
+    }
+    let mut idx = Vec::with_capacity(n * rings * 6);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        idx.extend_from_slice(&[0, 1 + i as u16, 1 + j as u16]);
+        for k in 0..rings - 1 {
+            let (a, b) = ((1 + k * n) as u16, (1 + (k + 1) * n) as u16);
+            let (i, j) = (i as u16, j as u16);
+            idx.extend_from_slice(&[a + i, b + i, b + j, a + i, b + j, a + j]);
+        }
+    }
+    draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
+}
+
+/// A lit ball.
+pub fn orb(c: Vec2, r: f32, base: Color, gloss: f32, bounce: Color) {
+    let pts: Vec<Vec2> = (0..if r < 9.0 { 14 } else { 26 }).map(|i| c + Vec2::from_angle(i as f32 / if r < 9.0 { 14.0 } else { 26.0 } * TAU) * r).collect();
+    solid(c, &pts, c, r, |_| base, gloss, bounce);
+}
+
+/// The soft shadow somebody casts on the table.
+pub fn shadow(c: Vec2, r: f32) {
+    ellipse(c + vec2(r * 0.10, r * 0.62), vec2(r * 1.18, 0.0), vec2(0.0, r * 0.66), Color::new(0.0, 0.0, 0.0, 0.0), Color::new(0.0, 0.0, 0.01, 0.80));
+}
+
 /// A closed polyline along `pts`.
-fn outline(pts: &[Vec2], w: f32, c: Color) {
+pub fn outline(pts: &[Vec2], w: f32, c: Color) {
     for i in 0..pts.len() {
         let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
         draw_line(a.x, a.y, b.x, b.y, w, c);
@@ -236,13 +328,10 @@ pub fn hero_outline(c: Vec2, r: f32, face: Dir, mouth: f32, scale: f32, spin: f3
     pts
 }
 
+/// Behind the Classic menus: the city, held well back.
 pub fn background(t: f32) {
-    let sw = screen_width();
-    let sh = screen_height();
-    gradient_rect(0.0, 0.0, sw, sh * 0.5, Color::new(0.02, 0.02, 0.07, 1.0), Color::new(0.035, 0.03, 0.10, 1.0));
-    gradient_rect(0.0, sh * 0.5, sw, sh * 0.5, Color::new(0.035, 0.03, 0.10, 1.0), Color::new(0.015, 0.015, 0.05, 1.0));
-    let r = sw.max(sh);
-    glow(sw * 0.5 + (t * 0.1).sin() * sw * 0.1, sh * 0.45, r * 0.55, Color::new(0.10, 0.08, 0.30, 0.35));
+    crate::scenery::draw(0, screen_height() * 0.84, t);
+    draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.008, 0.006, 0.030, 0.50));
 }
 
 /// Many small circles in a few draw calls (instead of one call apiece): dots and
@@ -369,21 +458,27 @@ fn build_maze(v: &View, g: &Game, flash_white: bool) {
     // solid tint inside the wall blocks, ending exactly on the rounded outline
     let bg = Color::new(0.025, 0.022, 0.075, 1.0);
     let fill = Color::new(bg.r + (pal.fill.r - bg.r) * 0.6, bg.g + (pal.fill.g - bg.g) * 0.6, bg.b + (pal.fill.b - bg.b) * 0.6, 1.0);
+    // blocks catch more light toward the top of the table
+    let (y0, y1) = (v.p(0.0, 0.0).y, v.p(0.0, maze::H as f32).y);
+    let lit = |x: f32, y: f32| {
+        let k = 1.45 - 0.80 * ((y - y0) / (y1 - y0)).clamp(0.0, 1.0) + 0.10 * ((x + y) / (ts * 5.0)).sin();
+        Vertex::new(x, y, 0.0, 0.0, 0.0, Color::new(fill.r * k, fill.g * k, fill.b * k, 1.0))
+    };
     for f in &g.maze.fills {
         match *f {
             FillPiece::Rect(x0, y0, x1, y1) => {
                 let a = v.p(x0, y0);
                 let b = v.p(x1, y1);
-                put_rect(a.x, a.y, b.x - a.x, b.y - a.y, fill);
+                put_mesh(Mesh { vertices: vec![lit(a.x, a.y), lit(b.x, a.y), lit(b.x, b.y), lit(a.x, b.y)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
             }
             FillPiece::Fan(px, py, ax, ay, r, st) => {
                 let apex = v.p(px, py);
                 let seg = 8;
-                let mut verts = vec![Vertex::new(apex.x, apex.y, 0.0, 0.0, 0.0, fill)];
+                let mut verts = vec![lit(apex.x, apex.y)];
                 for k in 0..=seg {
                     let an = st + PI / 2.0 * k as f32 / seg as f32;
                     let q = v.p(ax + an.cos() * r, ay + an.sin() * r);
-                    verts.push(Vertex::new(q.x, q.y, 0.0, 0.0, 0.0, fill));
+                    verts.push(lit(q.x, q.y));
                 }
                 let mut idx = Vec::new();
                 for i in 1..=seg as u16 {
@@ -398,7 +493,7 @@ fn build_maze(v: &View, g: &Game, flash_white: bool) {
                     let an = st + PI / 2.0 * k as f32 / seg as f32;
                     for r in [r0, r1] {
                         let q = v.p(cx + an.cos() * r, cy + an.sin() * r);
-                        verts.push(Vertex::new(q.x, q.y, 0.0, 0.0, 0.0, fill));
+                        verts.push(lit(q.x, q.y));
                     }
                 }
                 let mut idx = Vec::new();
@@ -415,8 +510,23 @@ fn build_maze(v: &View, g: &Game, flash_white: bool) {
     } else {
         (pal.wall2, pal.wall)
     };
-    let passes: [(f32, f32, Color); 3] = [(0.42, 0.10, glowc), (0.22, 0.35, glowc), (0.085, 1.0, core)];
-    for (wf, a, col) in passes {
+    // (width, strength, colour, how far down): a shadow on the table, light spilling out,
+    // the tube itself with a shaded underside, and a shine along the top of it
+    let deep = Color::new(glowc.r * 0.45, glowc.g * 0.45, glowc.b * 0.45, 1.0);
+    let passes: [(f32, f32, Color, f32); 9] = [
+        (0.62, 0.22, BLACK, 0.26),
+        (0.34, 0.34, BLACK, 0.20),
+        (1.30, 0.035, glowc, 0.0),
+        (0.80, 0.07, glowc, 0.0),
+        (0.46, 0.13, glowc, 0.0),
+        (0.250, 1.0, deep, 0.025),
+        (0.185, 1.0, glowc, 0.0),
+        (0.095, 1.0, core, -0.015),
+        (0.035, 0.95, WHITE, -0.035),
+    ];
+    let flat = *v;
+    for (wf, a, col, down) in passes {
+        let v = &View { ox: flat.ox, oy: flat.oy + down * ts, ts };
         let c = with_a(col, a);
         let w = (wf * ts).max(1.0);
         let hw = w * 0.5;
@@ -514,16 +624,39 @@ pub fn draw_dots(v: &View, g: &Game) {
             }
             let p = v.p(x as f32 + 0.5, y as f32 + 0.5);
             if d == 1 {
-                cs.add(p.x, p.y, ts * 0.26, with_a(pal.dot, 0.10));
-                cs.add(p.x, p.y, ts * 0.12, pal.dot);
+                if !lean() {
+                    cs.add(p.x, p.y, ts * 0.34, with_a(pal.dot, 0.06));
+                    cs.add(p.x, p.y, ts * 0.22, with_a(pal.dot, 0.15));
+                }
+                cs.add(p.x, p.y, ts * 0.135, pal.dot);
+                cs.add(p.x - ts * 0.035, p.y - ts * 0.04, ts * 0.055, WHITE);
             } else {
                 // (power pills are few: drawn in order, over the dots so far)
                 cs.flush();
+                // the boss is putting this one out: it shrinks and stutters as a ring closes on it
+                let out = g.guttering((x, y));
+                if out > 0.0 {
+                    let b = crate::tricks_flat::boss_color(g.boss());
+                    let st = 0.5 + 0.5 * (g.time * (14.0 + 22.0 * out)).sin();
+                    let r = ts * 0.42 * (1.0 - 0.45 * out);
+                    glow(p.x, p.y, ts * 1.7, with_a(b, 0.35 + 0.35 * st));
+                    orb(p, r, lerp_c(lerp_c(pal.dot, b, (out * 2.0).min(1.0)), BLACK, 0.55 * out * st), 0.9, b);
+                    draw_circle_lines(p.x, p.y, ts * (1.55 - 1.0 * out), ts * 0.10, with_a(b, 0.95));
+                    draw_circle_lines(p.x, p.y, ts * (1.55 - 1.0 * out), ts * 0.035, WHITE);
+                    continue;
+                }
                 let pulse = 0.5 + 0.5 * (g.time * 6.0).sin();
                 glow(p.x, p.y, ts * (0.9 + 0.25 * pulse), with_a(pal.dot, 0.35));
                 if blink {
-                    draw_circle(p.x, p.y, ts * 0.42, pal.dot);
-                    draw_circle(p.x - ts * 0.12, p.y - ts * 0.12, ts * 0.12, Color::new(1.0, 1.0, 1.0, 0.8));
+                    let r = ts * 0.42;
+                    ellipse(p, vec2(r, 0.0), vec2(0.0, r), lerp_c(pal.dot, pal.wall, 0.15), Color::new(1.0, 1.0, 0.97, 1.0));
+                    draw_circle(p.x - ts * 0.13, p.y - ts * 0.15, ts * 0.09, WHITE);
+                    let a = g.time * 1.6;
+                    let n = 26;
+                    for i in 0..n {
+                        let q = |k: usize| p + vec2((a + k as f32 / n as f32 * TAU).cos(), (a + k as f32 / n as f32 * TAU).sin()) * ts * 0.60;
+                        draw_line(q(i).x, q(i).y, q(i + 1).x, q(i + 1).y, ts * 0.055, with_a(pal.wall2, i as f32 / n as f32));
+                    }
                 }
             }
         }
@@ -598,13 +731,11 @@ pub fn draw_hero(c: Vec2, r: f32, face: Dir, mouth: f32, scale: f32, spin: f32) 
     if matches!(face, Dir::Left | Dir::Down) {
         u = -u;
     }
+    shadow(c, r);
     // a mint glow that hugs Nubby's outline, mouth and all
     let sil = hero_outline(c, r, face, mouth, 1.0, spin, 0.0);
     shape_glow(&sil, r * 1.1, Color::new(0.55, 1.0, 0.8, 0.16));
     shape_glow(&sil, r * 0.4, Color::new(0.6, 1.0, 0.85, 0.28));
-    let light = Color::new(0.90, 1.0, 0.95, 1.0);
-    let mid = rgba(HERO_RGB, 1.0);
-    let deep = Color::new(0.22, 0.66, 0.60, 1.0);
     // headband in the colour of the current belt rank
     let belt = HERO_BELT.load(std::sync::atomic::Ordering::Relaxed).min(6);
     let (band_red, belt_edge) = belt_colors(belt);
@@ -656,19 +787,20 @@ pub fn draw_hero(c: Vec2, r: f32, face: Dir, mouth: f32, scale: f32, spin: f32) 
     let start = ang + su * body_half;
     let sweep = su * (TAU - 2.0 * body_half);
     let hinge = c - f * (r * 0.08);
-    for (rr, shade) in [(r * 1.06, true), (r, false)] {
-        let mut verts = vec![Vertex::new(hinge.x, hinge.y, 0.0, 0.0, 0.0, if shade { deep } else { light })];
-        for i in 0..=n {
-            let a = start + sweep * i as f32 / n as f32;
-            let k = 0.5 + 0.5 * (a - PI * 1.25).cos();
-            let col = if shade { Color::new(0.12, 0.45, 0.44, 1.0) } else { lerp_c(deep, lerp_c(mid, light, 0.35), k) };
-            verts.push(Vertex::new(c.x + a.cos() * rr, c.y + a.sin() * rr, 0.0, 0.0, 0.0, col));
+    for (rr, shade) in [(r * 1.045, true), (r, false)] {
+        let mut pts = vec![];
+        if body_half > 0.0 {
+            pts.push(hinge);
         }
-        let mut idx = Vec::new();
-        for i in 1..=n as u16 {
-            idx.extend_from_slice(&[0, i, i + 1]);
+        for i in 0..n {
+            let a = start + sweep * i as f32 / (n - (body_half > 0.0) as usize) as f32;
+            pts.push(c + vec2(a.cos(), a.sin()) * rr);
         }
-        draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
+        if shade {
+            fan_fill(hinge, &pts, Color::new(0.03, 0.24, 0.23, 1.0), Color::new(0.03, 0.24, 0.23, 1.0));
+        } else {
+            solid(hinge, &pts, c, rr, |_| Color::new(0.30, 0.93, 0.70, 1.0), 0.85, Color::new(0.35, 1.0, 0.95, 1.0));
+        }
     }
     // the headband: a strip across the crown, tilted down towards the front,
     // clipped to the head and kept out of the open mouth
@@ -749,26 +881,34 @@ pub fn draw_hero(c: Vec2, r: f32, face: Dir, mouth: f32, scale: f32, spin: f32) 
             draw_circle(kc.x - (f.x - u.x) * r * 0.03, kc.y - (f.y - u.y) * r * 0.03, r * 0.045, band_hl);
         }
     }
-    // glossy shine on the brow
-    let sh = c + u * (r * 0.34) - f * (r * 0.52);
-    ellipse(sh, (u - f).normalize() * (r * 0.16), (u + f).normalize() * (r * 0.09), Color::new(1.0, 1.0, 1.0, 0.0), Color::new(1.0, 1.0, 1.0, 0.55));
+    // a window's reflection, always from the same side whichever way he faces
+    let sh = c + vec2(-0.40, -0.56) * r;
+    if (sh - c).normalize().dot(f) < half.cos() || body_half == 0.0 {
+        ellipse(sh, vec2(0.80, -0.60) * r * 0.20, vec2(0.60, 0.80) * r * 0.085, Color::new(1.0, 1.0, 1.0, 0.0), Color::new(1.0, 1.0, 1.0, 0.95));
+    }
     // mouth: a plain, deep shadow inside
     if half > 0.08 {
         let m = 18;
-        let mut mv = vec![Vertex::new(hinge.x, hinge.y, 0.0, 0.0, 0.0, Color::new(0.03, 0.04, 0.07, 1.0))];
+        let mut mv = vec![Vertex::new(hinge.x, hinge.y, 0.0, 0.0, 0.0, Color::new(0.10, 0.005, 0.03, 1.0))];
         for i in 0..=m {
             let a = ang - su * half + su * 2.0 * half * i as f32 / m as f32;
-            mv.push(Vertex::new(c.x + a.cos() * r * 0.86, c.y + a.sin() * r * 0.86, 0.0, 0.0, 0.0, Color::new(0.10, 0.13, 0.18, 1.0)));
+            mv.push(Vertex::new(c.x + a.cos() * r * 0.86, c.y + a.sin() * r * 0.86, 0.0, 0.0, 0.0, Color::new(0.50, 0.05, 0.12, 1.0)));
         }
         let mut mi = Vec::new();
         for i in 1..=m as u16 {
             mi.extend_from_slice(&[0, i, i + 1]);
         }
         draw_mesh(&Mesh { vertices: mv, indices: mi, texture: None });
+        // the tongue, lying on the lower jaw
+        if open > 0.2 {
+            let d = f * (half * 0.52).cos() - u * (half * 0.52).sin();
+            let across = vec2(-d.y, d.x) * r * 0.50 * (half * 0.40).sin();
+            ellipse(c + d * r * 0.50, d * r * 0.30, across, Color::new(0.80, 0.18, 0.26, 1.0), Color::new(1.0, 0.52, 0.55, 1.0));
+        }
     }
     // soft lip edges so the shut mouth still reads as a smile
     let lw = (r * 0.06).max(1.0);
-    let lipc = Color::new(0.14, 0.42, 0.40, 1.0);
+    let lipc = Color::new(0.04, 0.28, 0.27, 1.0);
     let inner = 0.62 - 0.45 * open; // a short smile when shut, full lips when open
     draw_line(c.x + lip_up.x * r * inner, c.y + lip_up.y * r * inner, c.x + lip_up.x * r * 0.97, c.y + lip_up.y * r * 0.97, lw, lipc);
     draw_line(c.x + lip_dn.x * r * inner, c.y + lip_dn.y * r * inner, c.x + lip_dn.x * r * 0.97, c.y + lip_dn.y * r * 0.97, lw, lipc);
@@ -860,7 +1000,7 @@ pub fn draw_shield(c: Vec2, r: f32, face: Dir, mouth: f32, t: f32, left: f32, hi
 
 /// Outline of a chaser: a hooded head with a slight peak, robe sides that
 /// flare a little, and a ragged, smoky hem whose points flicker.
-fn bully_outline(bc: Vec2, r: f32, t: f32) -> Vec<Vec2> {
+pub fn bully_outline(bc: Vec2, r: f32, t: f32) -> Vec<Vec2> {
     let mut pts = Vec::new();
     // hood: right side, over the top, to the left side
     let n = 18;
@@ -957,6 +1097,7 @@ pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: 
     };
     if show_body {
         let sil = bully_outline(bc, r, t);
+        shadow(bc, r);
         if fright {
             let pulse = 0.5 + 0.5 * (t * 8.0).sin();
             shape_glow(&hull(&sil), r * (1.3 + 0.4 * pulse), with_a(body, 0.45 + 0.2 * pulse));
@@ -973,14 +1114,26 @@ pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: 
             ribbon(knot, back.normalize_or_zero() + tilt, len, w, t * 10.0 + k as f32 * 1.4, if k == 0 { dark } else { lerp_c(dark, ink, 0.3) });
         }
         // body with a soft light from the top
-        fan_fill(bc - vec2(0.0, r * 0.25), &sil, lerp_c(body, WHITE, if fright { 0.25 } else { 0.35 }), lerp_c(body, ink, 0.3));
-        outline(&sil, (r * 0.06).max(1.0), with_a(rim, 0.9));
-        draw_circle(knot.x, knot.y, r * 0.13, dark);
+        outline(&sil, (r * 0.13).max(1.5), lerp_c(body, ink, 0.78));
+        // cloth: folds fan out from the belt to the hem, and it darkens under the hood
+        let hem = |p: Vec2| {
+            let (x, y) = ((p.x - bc.x) / r, (p.y - bc.y) / r);
+            let fold = if y > 0.42 { 0.20 * (x * 13.0).sin() * ((y - 0.42) * 4.0).min(1.0) } else { 0.0 };
+            let under = 0.28 * (1.0 - ((y - 0.24) / 0.20).abs()).max(0.0);
+            let k = 1.0 + fold - under;
+            Color::new((body.r * k).min(1.0), (body.g * k).min(1.0), (body.b * k).min(1.0), 1.0)
+        };
+        solid(bc - vec2(0.0, r * 0.05), &sil, bc - vec2(0.0, r * 0.08), r * 1.02, hem, if flash { 0.4 } else { 0.62 }, lerp_c(body, WHITE, 0.25));
+        // the seam up the hood, and a gleam on its crown
+        draw_line(bc.x + side * r * 0.02, bc.y - r * 0.98, bc.x + side * r * 0.10, bc.y - r * 0.50, (r * 0.03).max(1.0), with_a(lerp_c(body, ink, 0.5), 0.7));
+        ellipse(bc + vec2(-0.36, -0.68) * r, vec2(0.80, -0.60) * r * 0.17, vec2(0.60, 0.80) * r * 0.07, Color::new(1.0, 1.0, 1.0, 0.0), Color::new(1.0, 1.0, 1.0, 0.80));
+        orb(knot, r * 0.14, lerp_c(body, ink, 0.25), 0.5, body);
         // black belt with its knot and tails
         let by = bc.y + r * 0.4;
         let bw = r * 0.89;
         let belt = if fright { Color::new(0.04, 0.06, 0.18, 1.0) } else { Color::new(0.05, 0.05, 0.07, 1.0) };
-        draw_rectangle(bc.x - bw, by - r * 0.07, bw * 2.0, r * 0.14, belt);
+        gradient_rect(bc.x - bw, by - r * 0.09, bw * 2.0, r * 0.06, Color::new(0.34, 0.34, 0.40, 1.0), belt);
+        gradient_rect(bc.x - bw, by - r * 0.03, bw * 2.0, r * 0.12, belt, Color::new(0.0, 0.0, 0.01, 1.0));
         draw_line(bc.x - bw, by - r * 0.07, bc.x + bw, by - r * 0.07, (r * 0.025).max(1.0), Color::new(0.4, 0.4, 0.45, 0.6));
         let kx = bc.x + side * r * 0.18;
         draw_rectangle(kx - r * 0.09, by - r * 0.1, r * 0.18, r * 0.2, belt);
@@ -1002,19 +1155,25 @@ pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: 
     draw_rectangle(bc.x - sw, sy - sh, sw * 2.0, sh * 2.0, slit);
     draw_circle(bc.x - sw, sy, sh, slit);
     draw_circle(bc.x + sw, sy, sh, slit);
+    if show_body {
+        // the mask's own sheen, and the hood's shadow across its top
+        gradient_rect(bc.x - sw, sy + sh * 0.35, sw * 2.0, sh * 0.62, Color::new(0.30, 0.28, 0.42, 0.0), Color::new(0.34, 0.32, 0.48, 0.55));
+        gradient_rect(bc.x - sw, sy - sh, sw * 2.0, sh * 0.5, Color::new(0.0, 0.0, 0.0, 0.9), Color::new(0.0, 0.0, 0.0, 0.0));
+    }
     for s in [-1.0f32, 1.0] {
         let e = vec2(bc.x + s * r * 0.3, sy) + look_off;
         if fright {
-            draw_circle(e.x, e.y, r * 0.17, WHITE);
+            ellipse(e, vec2(r * 0.18, 0.0), vec2(0.0, r * 0.19), Color::new(0.72, 0.82, 1.0, 1.0), WHITE);
             let pp = e + pupil_off * 0.6;
             draw_circle(pp.x, pp.y, r * 0.07, if flash { Color::new(0.9, 0.1, 0.25, 1.0) } else { Color::new(0.05, 0.05, 0.2, 1.0) });
         } else {
             let hot = if show_body { lerp_c(body, WHITE, 0.88) } else { WHITE };
             glow(e.x, e.y, r * 0.34, with_a(if show_body { body } else { WHITE }, 0.3));
             // big bright eye whites with a dark pupil pushed hard towards the way it's going
-            ellipse(e, vec2(r * 0.235, 0.0), vec2(0.0, r * 0.19), hot, hot);
+            ellipse(e, vec2(r * 0.235, 0.0), vec2(0.0, r * 0.19), lerp_c(hot, body, 0.45), WHITE);
             let pp = e + pupil_off;
-            draw_circle(pp.x, pp.y, r * 0.11, ink);
+            ellipse(pp, vec2(r * 0.125, 0.0), vec2(0.0, r * 0.125), lerp_c(body, ink, 0.72), ink);
+            draw_circle(pp.x - r * 0.045, pp.y - r * 0.05, r * 0.042, WHITE);
         }
     }
     if show_body {
@@ -1055,8 +1214,9 @@ pub fn draw_ghost(c: Vec2, r: f32, col: [f32; 3], look: GhostLook, dir: Dir, t: 
                 })
                 .collect();
             shape_glow(&fist, r * 0.3, with_a(body, 0.35));
-            fan_fill(p, &fist, lerp_c(fist_col, WHITE, 0.2), fist_col);
-            outline(&fist, (r * 0.04).max(1.0), rim);
+            outline(&fist, (r * 0.09).max(1.0), lerp_c(body, ink, 0.78));
+            let _ = rim;
+            solid(p, &fist, p, hw * 1.12, |_| lerp_c(fist_col, WHITE, 0.10), 0.5, body);
             let kw = (r * 0.03).max(1.0);
             for k in [-1.0f32, 0.0, 1.0] {
                 let x = p.x + k * hw * 0.55;
@@ -1108,78 +1268,84 @@ pub fn draw_bonus(c: Vec2, r: f32, kind: usize, t: f32) {
     let c = vec2(c.x, c.y + bob);
     let w = (r * 0.07).max(1.0);
     let fine = r > 9.0;
-    let dark = lerp_c(cloth, edge, 0.45);
     let stitch = Color::new(edge.r, edge.g, edge.b, 0.75);
     let p = |x: f32, y: f32| vec2(c.x + x * r, c.y + y * r);
-    // waist band, curving gently like a belt round a waist
-    let segs = 8;
-    let band_y = |x: f32| -0.50 + 0.10 * (1.0 - x * x);
-    for i in 0..segs {
-        let x0 = -0.98 + 1.96 * i as f32 / segs as f32;
-        let x1 = -0.98 + 1.96 * (i + 1) as f32 / segs as f32;
-        let (y0, y1) = (band_y(x0), band_y(x1));
-        draw_triangle(p(x0, y0), p(x1, y1), p(x1, y1 + 0.44), cloth);
-        draw_triangle(p(x0, y0), p(x1, y1 + 0.44), p(x0, y0 + 0.44), cloth);
-    }
-    // band outline and stitching rows
-    for i in 0..segs {
-        let x0 = -0.98 + 1.96 * i as f32 / segs as f32;
-        let x1 = -0.98 + 1.96 * (i + 1) as f32 / segs as f32;
-        let (y0, y1) = (band_y(x0), band_y(x1));
-        for (off, col, lw) in [(0.0, edge, w), (0.44, edge, w), (0.14, stitch, w * 0.45), (0.30, stitch, w * 0.45)] {
-            if lw < w && !fine {
-                continue;
+    // cloth: rounded across its width, with the light from above and a stitched hem
+    let k = (kind >= 6) as i32 as f32;
+    let tone = |q: f32| {
+        // q runs 0..1 across the band
+        let l = (1.0 - ((q - 0.30) / 0.72).powi(2)).clamp(0.0, 1.0);
+        lerp_c(lerp_c(cloth, BLACK, 0.52), lerp_c(cloth, WHITE, 0.16 + 0.10 * k), l)
+    };
+    const STRIPS: usize = 7;
+    // a strip of cloth: `mid(s)` is its centre line (0..1), `half(s)` its half width
+    let strip = |n: usize, mid: &dyn Fn(f32) -> Vec2, half: &dyn Fn(f32) -> Vec2, dim: f32| {
+        let (mut vs, mut ix) = (vec![], vec![]);
+        for i in 0..=n {
+            let s = i as f32 / n as f32;
+            for j in 0..=STRIPS {
+                let q = j as f32 / STRIPS as f32;
+                let at = mid(s) + half(s) * (q * 2.0 - 1.0);
+                // (the cloth creases on its way)
+                let c = lerp_c(tone(q), BLACK, dim + 0.07 * (s * 17.0 + q * 2.0).sin().max(0.0));
+                vs.push(Vertex::new(at.x, at.y, 0.0, 0.0, 0.0, c));
             }
-            let (a, b) = (p(x0, y0 + off), p(x1, y1 + off));
-            draw_line(a.x, a.y, b.x, b.y, lw, col);
         }
-    }
-    for x in [-0.98f32, 0.98] {
-        let (a, b) = (p(x, band_y(x)), p(x, band_y(x) + 0.44));
-        draw_line(a.x, a.y, b.x, b.y, w, edge);
-    }
-    // the two hanging ends, splayed like an upside-down V
-    let tails = [
-        [p(-0.24, -0.04), p(0.04, 0.02), p(-0.20, 0.88), p(-0.56, 0.78)],
-        [p(-0.04, 0.02), p(0.24, -0.04), p(0.58, 0.78), p(0.22, 0.88)],
-    ];
-    for (k, q) in tails.iter().enumerate() {
-        quad(*q, if k == 0 { dark } else { cloth }, edge, w);
+        let w = STRIPS + 1;
+        for i in 0..n {
+            for j in 0..STRIPS {
+                let a = (i * w + j) as u16;
+                let b = a + w as u16;
+                ix.extend_from_slice(&[a, a + 1, b + 1, a, b + 1, b]);
+            }
+        }
+        let mut rim: Vec<Vec2> = (0..=n).map(|i| i as f32 / n as f32).map(|s| mid(s) - half(s)).collect();
+        rim.extend((0..=n).rev().map(|i| i as f32 / n as f32).map(|s| mid(s) + half(s)));
+        outline(&rim, w_edge(r) * 2.0, lerp_c(edge, BLACK, 0.35));
+        draw_mesh(&Mesh { vertices: vs, indices: ix, texture: None });
         if fine {
-            // stitching down the middle of each end
-            let (a, b) = ((q[0] + q[1]) * 0.5, (q[2] + q[3]) * 0.5);
-            let a = a + (b - a) * 0.15;
-            draw_line(a.x, a.y, b.x + (a.x - b.x) * 0.08, b.y + (a.y - b.y) * 0.08, w * 0.45, stitch);
+            for i in 0..n * 2 {
+                let (a, b) = (i as f32 / (n * 2) as f32, (i as f32 + 0.6) / (n * 2) as f32);
+                for h in [-0.70f32, 0.70] {
+                    let (a, b) = (mid(a) + half(a) * h, mid(b) + half(b) * h);
+                    draw_line(a.x, a.y, b.x, b.y, (r * 0.03).max(0.8), stitch);
+                }
+            }
         }
-    }
-    // black belt: gold rank bars across the right-hand end
+    };
+    let sway = (t * 2.3).sin() * 0.05;
+    strip(10, &|s| p(-0.98 + 1.96 * s, -0.28 + 0.10 * (1.0 - (2.0 * s - 1.0).powi(2))), &|_| vec2(0.0, 0.22) * r, 0.0);
+    // the two hanging ends
+    let end = |side: f32, s: f32| p(side * (0.10 + 0.30 * s + 0.06 * (s * 3.0).sin()) + sway * s * s, -0.04 + 0.90 * s);
+    let wide = |side: f32, s: f32| vec2(-0.15 - 0.03 * s, side * 0.055 * s) * r;
+    strip(6, &|s| end(-1.0, s), &|s| wide(-1.0, s), 0.18);
+    strip(6, &|s| end(1.0, s), &|s| wide(1.0, s), 0.0);
     if kind >= 6 {
-        let gold = Color::new(1.0, 0.80, 0.22, 1.0);
+        // black belt: gold bars across the right-hand end
         for k in 0..2 {
-            let s0 = 0.55 + k as f32 * 0.17;
-            let s1 = s0 + 0.09;
-            let q = tails[1];
-            let l = |s: f32| q[0] + (q[3] - q[0]) * s;
-            let rr = |s: f32| q[1] + (q[2] - q[1]) * s;
-            quad([l(s0), rr(s0), rr(s1), l(s1)], gold, Color::new(0.55, 0.38, 0.0, 1.0), w * 0.5);
+            let s = 0.62 + 0.17 * k as f32;
+            let (a, b) = (end(1.0, s) - wide(1.0, s), end(1.0, s) + wide(1.0, s));
+            draw_line(a.x, a.y, b.x, b.y, r * 0.105, Color::new(0.60, 0.38, 0.02, 1.0));
+            draw_line(a.x, a.y - r * 0.012, b.x, b.y - r * 0.012, r * 0.065, Color::new(1.0, 0.84, 0.32, 1.0));
         }
     }
-    // the square knot over the middle, with a diagonal fold
-    let knot = [p(-0.30, -0.54), p(0.30, -0.50), p(0.28, 0.10), p(-0.28, 0.06)];
-    quad(knot, cloth, edge, w);
-    let (fa, fb) = (p(-0.22, -0.44), p(0.20, 0.02));
-    draw_line(fa.x, fa.y, fb.x, fb.y, w * 0.8, dark);
-    // a soft sheen along the top of the band
-    let sheen = Color::new(1.0, 1.0, 1.0, if kind >= 5 { 0.22 } else { 0.35 });
-    for i in 0..segs {
-        let x0 = -0.9 + 1.8 * i as f32 / segs as f32;
-        let x1 = -0.9 + 1.8 * (i + 1) as f32 / segs as f32;
-        if x1 > -0.34 && x0 < 0.34 {
-            continue;
-        }
-        let (a, b) = (p(x0, band_y(x0) + 0.07), p(x1, band_y(x1) + 0.07));
-        draw_line(a.x, a.y, b.x, b.y, w * 0.7, sheen);
-    }
+    // the knot: a soft square of cloth with one fold over it
+    let knot: Vec<Vec2> = (0..28)
+        .map(|i| {
+            let a = i as f32 / 28.0 * TAU;
+            let q = |v: f32| v.signum() * v.abs().powf(0.55);
+            p(q(a.cos()) * 0.29, -0.20 + q(a.sin()) * 0.29)
+        })
+        .collect();
+    outline(&knot, w_edge(r) * 2.0, lerp_c(edge, BLACK, 0.35));
+    solid(p(0.0, -0.20), &knot, p(0.02, -0.18), r * 0.44, |_| lerp_c(cloth, WHITE, 0.08), if kind >= 6 { 0.7 } else { 0.35 }, cloth);
+    let (fa, fb) = (p(-0.20, -0.38), p(0.20, 0.0));
+    draw_line(fa.x, fa.y + w * 0.7, fb.x, fb.y + w * 0.7, w * 0.9, lerp_c(cloth, BLACK, 0.5));
+    draw_line(fa.x, fa.y, fb.x, fb.y, w * 0.6, lerp_c(cloth, WHITE, 0.45));
+}
+
+fn w_edge(r: f32) -> f32 {
+    (r * 0.05).max(1.0)
 }
 
 pub fn draw_particles(v: &View, g: &Game) {
@@ -1187,36 +1353,122 @@ pub fn draw_particles(v: &View, g: &Game) {
     for p in &g.particles {
         let k = (p.life / p.max).clamp(0.0, 1.0);
         let s = v.p(p.pos.x, p.pos.y);
-        cs.add(s.x, s.y, v.ts * p.size * (0.5 + k), rgba(p.color, k));
+        let r = v.ts * p.size * (0.5 + k);
+        // a halo, a tail behind it, and a white-hot middle
+        cs.add(s.x, s.y, r * 2.8, rgba(p.color, 0.13 * k));
+        cs.add(s.x, s.y, r * 1.8, rgba(p.color, 0.22 * k));
+        for i in 1..4 {
+            let q = s - p.vel * v.ts * 0.018 * i as f32;
+            cs.add(q.x, q.y, r * (0.85 - 0.2 * i as f32), rgba(p.color, k * (0.55 - 0.14 * i as f32)));
+        }
+        cs.add(s.x, s.y, r, rgba(p.color, k));
+        cs.add(s.x, s.y, r * 0.5, Color::new(1.0, 1.0, 1.0, 0.85 * k));
     }
     cs.flush();
 }
 
-/// The final boss's pulsing fire aura (blue while frightened).
+/// The light round a boss (blue while frightened).
 fn draw_boss_aura(c: Vec2, r: f32, t: f32, scared: bool, tint: Color) {
     let pulse = 0.5 + 0.5 * (t * 5.0).sin();
-    let col = if scared { Color::new(0.3, 0.5, 1.0, 0.22) } else { Color::new(tint.r, tint.g, tint.b, 0.30 + 0.12 * pulse) };
-    glow(c.x, c.y, r * (2.3 + 0.25 * pulse), col);
+    let col = if scared { Color::new(0.3, 0.5, 1.0, 0.22) } else { Color::new(tint.r, tint.g, tint.b, 0.34 + 0.12 * pulse) };
+    glow(c.x, c.y, r * (2.4 + 0.25 * pulse), col);
     if !scared {
-        for k in 0..8 {
-            let a = t * 1.7 + k as f32 * std::f32::consts::TAU / 8.0;
-            let d = r * (1.15 + 0.12 * (t * 7.0 + k as f32).sin());
-            let e = c + vec2(a.cos(), a.sin()) * d;
-            draw_circle(e.x, e.y, r * 0.09, Color::new(1.0, 0.75, 0.25, 0.75));
+        for k in 0..9 {
+            // sparks drawn upward round it
+            let q = (t * 0.55 + k as f32 / 9.0).fract();
+            let a = k as f32 * 2.4 + t * 0.7;
+            let e = c + vec2(a.cos() * r * (1.35 - 0.35 * q), r * (0.9 - 2.0 * q));
+            let f = (q * PI).sin();
+            glow(e.x, e.y, r * 0.24, with_a(tint, 0.55 * f));
+            draw_circle(e.x, e.y, r * 0.055, with_a(lerp_c(tint, WHITE, 0.65), f));
         }
     }
 }
 
-/// Flickering flames over the boss's hood.
-fn draw_flame_crown(c: Vec2, r: f32, t: f32, tint: Color) {
-    for k in 0..5 {
-        let u = k as f32 / 4.0 - 0.5;
-        let x = c.x + u * r * 1.05;
-        let base = c.y - r * (0.78 - u.abs() * 0.35);
-        let h = r * (0.55 - u.abs() * 0.35 + 0.12 * (t * 11.0 + k as f32 * 1.7).sin());
-        let w = r * 0.2;
-        draw_triangle(vec2(x - w, base), vec2(x + w, base), vec2(x + (t * 9.0 + k as f32).sin() * r * 0.06, base - h), tint);
-        draw_triangle(vec2(x - w * 0.5, base), vec2(x + w * 0.5, base), vec2(x, base - h * 0.6), lerp_c(tint, WHITE, 0.6));
+/// A cut stone or spike from `a` to `b`: one face in the light, one out of it.
+fn facet(a: Vec2, b: Vec2, w: f32, lit: Color, dim: Color) {
+    let n = (b - a).perp().normalize_or_zero() * w;
+    let (l, d) = if n.x + n.y < 0.0 { (n, -n) } else { (-n, n) };
+    draw_triangle(a + l, a, b, lit);
+    draw_triangle(a, a + d, b, dim);
+}
+
+/// What each boss wears, over its hood.
+fn draw_regalia(c: Vec2, r: f32, boss: crate::levels::Boss, t: f32) {
+    use crate::levels::Boss;
+    let tint = crate::tricks_flat::boss_color(boss);
+    let p = |x: f32, y: f32| c + vec2(x, y) * r;
+    match boss {
+        Boss::Sunny => {
+            // a crown of the sun's rays
+            for k in 0..9 {
+                let a = -PI * (0.06 + 0.88 * k as f32 / 8.0);
+                let d = Vec2::from_angle(a);
+                let len = if k % 2 == 0 { 0.50 } else { 0.30 } + 0.04 * (t * 5.0 + k as f32).sin();
+                facet(c + d * r * 0.98 - vec2(0.0, r * 0.08), c + d * r * (1.02 + len) - vec2(0.0, r * 0.08), r * 0.115, Color::new(1.0, 0.95, 0.55, 1.0), Color::new(0.92, 0.55, 0.05, 1.0));
+            }
+            orb(p(0.0, -0.86), r * 0.15, Color::new(1.0, 0.62, 0.10, 1.0), 1.0, WHITE);
+        }
+        Boss::Violet => {
+            // horns, and three moons going round
+            for s in [-1.0f32, 1.0] {
+                let mut a = p(s * 0.52, -0.66);
+                let mut w = r * 0.17;
+                for k in 0..5 {
+                    let q = (k + 1) as f32 / 5.0;
+                    let b = p(s * (0.52 + 0.46 * (q * 1.7).sin()), -0.66 - 0.66 * q);
+                    let n = (b - a).perp().normalize_or_zero();
+                    let w1 = w * 0.74;
+                    for (o, col) in [(1.0f32, Color::new(0.95, 0.85, 1.0, 1.0)), (-1.0, Color::new(0.42, 0.22, 0.66, 1.0))] {
+                        let o = if n.x * s < 0.0 { o } else { -o };
+                        draw_triangle(a, a + n * w * o, b + n * w1 * o, col);
+                        draw_triangle(a, b + n * w1 * o, b, col);
+                    }
+                    a = b;
+                    w = w1;
+                }
+            }
+            for k in 0..3 {
+                let a = t * 1.8 + k as f32 * TAU / 3.0;
+                let q = p(a.cos() * 1.42, -0.05 + a.sin() * 0.44);
+                glow(q.x, q.y, r * 0.42, with_a(tint, 0.6));
+                orb(q, r * 0.13, Color::new(0.80, 0.60, 1.0, 1.0), 1.0, WHITE);
+            }
+        }
+        Boss::Frost => {
+            let (lit, dim) = (Color::new(0.93, 1.0, 1.0, 1.0), Color::new(0.33, 0.66, 0.92, 1.0));
+            for k in 0..7 {
+                let u = k as f32 / 6.0 * 2.0 - 1.0;
+                let tall = [0.34f32, 0.50, 0.44, 0.74, 0.44, 0.50, 0.34][k as usize];
+                let y = -0.98 + 0.38 * u * u;
+                facet(p(u * 0.74, y + 0.10), p(u * 1.02, y - tall), r * 0.125, lit, dim);
+            }
+            for k in 0..4 {
+                let a = t * 0.9 + k as f32 * TAU / 4.0;
+                let q = p(a.cos() * 1.46, 0.05 + (t * 2.0 + k as f32).sin() * 0.10 + a.sin() * 0.30);
+                glow(q.x, q.y, r * 0.36, with_a(tint, 0.45));
+                facet(q, q - vec2(0.0, r * 0.26), r * 0.09, lit, dim);
+                facet(q, q + vec2(0.0, r * 0.20), r * 0.09, lit, dim);
+            }
+        }
+        Boss::Shadow => {
+            // smoke that never settles
+            for k in 0..12 {
+                let q = (t * 0.5 + k as f32 / 12.0).fract();
+                let u = ((k * 7) % 12) as f32 / 11.0 * 2.0 - 1.0;
+                let e = p(u * 0.85 + (t * 2.0 + k as f32).sin() * 0.14 * q, -0.62 + 0.30 * u * u - 1.0 * q);
+                let s = r * (0.26 + 0.22 * q);
+                let f = (q * PI).sin();
+                ellipse(e, vec2(s, 0.0), vec2(0.0, s), Color::new(0.30, 0.18, 0.55, 0.0), Color::new(0.10, 0.05, 0.22, 0.85 * f));
+                ellipse(e, vec2(s * 0.45, 0.0), vec2(0.0, s * 0.45), Color::new(0.55, 0.35, 1.0, 0.0), Color::new(0.55, 0.38, 1.0, 0.40 * f));
+            }
+        }
+        Boss::Blaze => {
+            for k in 0..7 {
+                let u = k as f32 / 6.0 * 2.0 - 1.0;
+                crate::tricks_flat::flame(p(u * 0.72, -0.76 + 0.32 * u * u), r * (0.42 - 0.14 * u.abs()), t, k as usize * 3);
+            }
+        }
     }
 }
 
@@ -1226,7 +1478,51 @@ pub fn draw_boss(c: Vec2, r: f32, b: crate::levels::Boss, t: f32) {
     draw_boss_aura(c, r * 0.8, t, false, col);
     let who = if b == crate::levels::Boss::Shadow { 4 } else { b.slot() };
     draw_ghost(c, r * 0.8, ghost_rgb(who), GhostLook::Normal, Dir::Left, t);
-    draw_flame_crown(c, r * 0.8, t, col);
+    draw_regalia(c, r * 0.8, b, t);
+}
+
+thread_local! {
+    /// Somewhere to draw one see-through figure first, so its parts don't show through
+    /// each other.
+    static FADED: std::cell::RefCell<Option<(RenderTarget, Material)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Draw something within `half` of `c` as one picture, `k` of it showing.
+fn faded(v: &View, c: Vec2, half: f32, k: f32, draw: impl Fn()) {
+    const PX: u32 = 384;
+    let kept = FADED.with(|f| {
+        f.borrow_mut()
+            .get_or_insert_with(|| {
+                let rt = render_target(PX, PX);
+                rt.texture.set_filter(FilterMode::Linear);
+                let over = miniquad::BlendState::new(miniquad::Equation::Add, miniquad::BlendFactor::One, miniquad::BlendFactor::OneMinusValue(miniquad::BlendValue::SourceAlpha));
+                let m = load_material(
+                    ShaderSource::Glsl {
+                        vertex: "#version 100\nattribute vec3 position; attribute vec2 texcoord; attribute vec4 color0; varying lowp vec2 uv; varying lowp vec4 color; uniform mat4 Model; uniform mat4 Projection; void main(){ gl_Position=Projection*Model*vec4(position,1); color=color0/255.0; uv=texcoord; }",
+                        fragment: "#version 100\nvarying lowp vec2 uv; varying lowp vec4 color; uniform sampler2D Texture; void main(){ gl_FragColor=texture2D(Texture,uv)*color; }",
+                    },
+                    MaterialParams { pipeline_params: miniquad::PipelineParams { color_blend: Some(over), alpha_blend: Some(over), ..Default::default() }, ..Default::default() },
+                );
+                (rt, m.expect("a plain shader"))
+            })
+            .clone()
+    });
+    let (rt, m) = kept;
+    {
+        let mut gl = unsafe { get_internal_gl() };
+        gl.flush();
+        gl.quad_gl.scissor(None);
+    }
+    push_camera_state();
+    let area = Rect::new(c.x - half, c.y - half, half * 2.0, half * 2.0);
+    set_camera(&Camera2D { render_target: Some(rt.clone()), ..Camera2D::from_display_rect(area) });
+    clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
+    draw();
+    pop_camera_state();
+    clip_sides(v);
+    gl_use_material(&m);
+    draw_texture_ex(&rt.texture, area.x, area.y, Color::new(k, k, k, k), DrawTextureParams { dest_size: Some(area.size()), flip_y: true, ..Default::default() });
+    gl_use_default_material();
 }
 
 pub fn draw_actors(v: &View, g: &Game) {
@@ -1256,20 +1552,33 @@ pub fn draw_actors(v: &View, g: &Game) {
                 _ => GhostLook::Normal,
             };
             let p = v.p(gh.pos.x, gh.pos.y);
-            let t = if g.phase == Phase::Playing || g.demo { g.time } else { 0.0 };
+            // (somebody frozen stops in mid-stride, and rattles just before the ice breaks)
+            let ice = crate::gfx::tricks::iced(g, i);
+            let thaw = g.gift(crate::levels::Gift::Freeze);
+            let p = if ice > 0.0 && thaw < 0.7 { p + vec2((g.time * 70.0 + i as f32).sin() * ts * 0.05 * (1.0 - thaw / 0.7), 0.0) } else { p };
+            let frosted = |c: [f32; 3]| if ice > 0.0 { [0, 1, 2].map(|k| c[k] * 0.45 + [0.62, 0.86, 1.0][k] * 0.55) } else { c };
+            let t = if ice > 0.0 { 0.0 } else if g.phase == Phase::Playing || g.demo { g.time } else { 0.0 };
+            let freeze = |r: f32| {
+                if ice > 0.0 {
+                    let c = p + vec2(0.0, r * 0.06);
+                    crate::tricks_flat::ice(&bully_outline(c, r, t + i as f32), c, r, ice, thaw, g.time, i, gh.fright);
+                }
+            };
             if g.is_boss(i) && look != GhostLook::Eyes {
                 // a boss: bigger, wreathed in its own colour, with a crown
                 let r = ts * 0.78 * 1.22;
                 let scared = look != GhostLook::Normal;
                 let col = crate::tricks_flat::boss_color(g.boss());
                 draw_boss_aura(p, r, g.time, scared, col);
-                draw_ghost(p, r, ghost_rgb(g.wears(i)), look, gh.dir, t + i as f32);
+                draw_ghost(p, r, frosted(ghost_rgb(g.wears(i))), look, gh.dir, t + i as f32);
+                freeze(r);
                 if !scared {
-                    draw_flame_crown(p, r, g.time, col);
+                    draw_regalia(p, r, g.boss(), g.time);
                 }
                 continue;
             }
-            draw_ghost(p, ts * 0.78, ghost_rgb(i), look, gh.dir, t + i as f32);
+            draw_ghost(p, ts * 0.78, frosted(ghost_rgb(i)), look, gh.dir, t + i as f32);
+            freeze(ts * 0.78);
         }
     }
     // hero
@@ -1294,7 +1603,18 @@ pub fn draw_actors(v: &View, g: &Game) {
             if shielded {
                 draw_shield(p, ts * 0.8, pl.face, mouth, g.time, g.shield_t, g.shield_hit, false);
             }
-            draw_hero(p, ts * 0.8, pl.face, mouth, 1.0, 0.0);
+            if g.veil > 0.01 {
+                // hidden by the bamboo: the maze shows through him
+                let glass = with_a(Color::new(0.55, 1.0, 0.80, 1.0), 0.95 * g.veil);
+                faded(v, p, ts * 2.2, 1.0 - 0.45 * g.veil, || draw_hero(p, ts * 0.8, pl.face, mouth, 1.0, 0.0));
+                outline(&hero_outline(p, ts * 0.8, pl.face, mouth, 1.0, 0.0, 0.0), (ts * 0.05).max(1.0), glass);
+            } else {
+                draw_hero(p, ts * 0.8, pl.face, mouth, 1.0, 0.0);
+            }
+            let ice = crate::gfx::tricks::iced(g, 4);
+            if ice > 0.0 {
+                crate::tricks_flat::ice(&hero_outline(p, ts * 0.8, pl.face, mouth, 1.0, 0.0, 0.0), p, ts * 0.8, ice, g.frozen_t, g.time, 4, false);
+            }
             if shielded {
                 draw_shield(p, ts * 0.8, pl.face, mouth, g.time, g.shield_t, g.shield_hit, true);
             }
@@ -1398,18 +1718,26 @@ pub fn draw_star_trap(c: Vec2, r: f32, t: f32) {
     let pulse = 0.5 + 0.5 * (t * 6.0).sin();
     glow(c.x, c.y, r * (1.9 + 0.3 * pulse), Color::new(1.0, 0.2, 0.25, 0.35 + 0.15 * pulse));
     let rot = t * 2.5;
-    let steel = Color::new(0.80, 0.85, 0.95, 1.0);
-    let dark = Color::new(0.45, 0.50, 0.62, 1.0);
+    shadow(c, r * 0.6);
     for k in 0..4 {
         let a = rot + k as f32 * PI / 2.0;
-        let tip = c + vec2(a.cos(), a.sin()) * r;
-        let l = c + vec2((a + 0.6).cos(), (a + 0.6).sin()) * r * 0.32;
-        let rr = c + vec2((a - 0.6).cos(), (a - 0.6).sin()) * r * 0.32;
-        draw_triangle(tip, l, c, steel);
-        draw_triangle(tip, rr, c, dark);
+        let tip = c + Vec2::from_angle(a) * r;
+        let (l, rr) = (c + Vec2::from_angle(a + 0.62) * r * 0.36, c + Vec2::from_angle(a - 0.62) * r * 0.36);
+        // each face takes the light as it turns past it
+        let face = |b: f32| {
+            let q = 0.5 + 0.5 * (b + 2.2).cos();
+            lerp_c(Color::new(0.30, 0.34, 0.46, 1.0), Color::new(0.97, 0.99, 1.0, 1.0), q * q)
+        };
+        let o = Vec2::from_angle(a) * r * 0.06;
+        draw_triangle(tip + o, l + (l - c) * 0.14, rr + (rr - c) * 0.14, Color::new(0.10, 0.11, 0.17, 1.0));
+        draw_triangle(tip, l, c, face(a + 1.2));
+        draw_triangle(tip, rr, c, face(a - 1.2));
+        // the ground edge
+        draw_line(tip.x, tip.y, l.x, l.y, (r * 0.035).max(0.7), Color::new(1.0, 1.0, 1.0, 0.75));
     }
-    draw_circle(c.x, c.y, r * 0.22, Color::new(0.25, 0.28, 0.38, 1.0));
-    draw_circle(c.x, c.y, r * 0.1, Color::new(1.0, 0.3, 0.35, 0.6 + 0.4 * pulse));
+    orb(c, r * 0.23, Color::new(0.30, 0.33, 0.45, 1.0), 0.9, Color::new(1.0, 0.3, 0.35, 1.0));
+    glow(c.x, c.y, r * 0.35, Color::new(1.0, 0.25, 0.3, 0.9));
+    draw_circle(c.x, c.y, r * 0.09, Color::new(1.0, 0.45 + 0.4 * pulse, 0.45 + 0.4 * pulse, 1.0));
 }
 
 pub fn draw_center_message(v: &View, g: &Game) {
@@ -1465,8 +1793,7 @@ pub fn draw_center_message(v: &View, g: &Game) {
 }
 
 fn icon_box(r: Rect) {
-    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 1.0, 0.06));
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(1.0, 1.0, 1.0, 0.25));
+    crate::ui::glass(r, r.h * 0.55, Color::new(0.75, 0.82, 1.0, 1.0), 0.0);
 }
 
 /// Pause and sound buttons. In play they sit in the free gap of the bottom row
@@ -1495,8 +1822,7 @@ pub fn draw_trap_button(v: &View, held: u32, t: f32, n: usize) -> Rect {
     let r = bar_slot(v, 3, n);
     let s = r.w;
     let on = held > 0;
-    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 0.25, 0.3, if on { 0.16 } else { 0.05 }));
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(1.0, 0.4, 0.45, if on { 0.7 } else { 0.25 }));
+    crate::ui::glass(r, r.h * 0.55, Color::new(1.0, 0.4, 0.45, if on { 1.0 } else { 0.6 }), if on { 0.45 } else { 0.0 });
     draw_star_trap(vec2(r.x + s * 0.45, r.y + s * 0.5), s * 0.3, if on { t } else { 0.0 });
     let px = ts / 7.5 * 0.75;
     font::glow_text(&held.to_string(), r.x + s - px * 6.0, r.y + s - px * 7.6, px, if on { WHITE } else { Color::new(0.6, 0.6, 0.7, 1.0) }, 0.6);
@@ -1515,8 +1841,7 @@ pub fn draw_shield_button(v: &View, held: u32, active: f32, t: f32, n: usize) ->
     let s = r.w;
     let on = held > 0 || active > 0.0;
     let cyan = Color::new(0.45, 0.92, 1.0, 1.0);
-    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.3, 0.8, 1.0, if on { 0.16 } else { 0.05 }));
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, with_a(cyan, if on { 0.75 } else { 0.25 }));
+    crate::ui::glass(r, r.h * 0.55, Color::new(0.4, 0.88, 1.0, if on { 1.0 } else { 0.6 }), if on { 0.45 } else { 0.0 });
     let c = vec2(r.x + s * 0.45, r.y + s * 0.5);
     if active > 0.0 {
         glow(c.x, c.y, s * 0.6, with_a(cyan, 0.35 + 0.15 * (t * 6.0).sin()));
@@ -1657,6 +1982,16 @@ thread_local! {
 }
 
 /// Whole game scene (used for play and, dimmed, behind the title).
+/// Draw only between the maze's left and right edges.
+fn clip_sides(v: &View) {
+    let left = v.p(0.0, 0.0).x;
+    let right = v.p(maze::W as f32, 0.0).x;
+    let dpi = screen_dpi_scale();
+    let mut gl = unsafe { get_internal_gl() };
+    gl.flush();
+    gl.quad_gl.scissor(Some(((left * dpi).floor() as i32, 0, ((right - left) * dpi).ceil() as i32, (screen_height() * dpi).ceil() as i32)));
+}
+
 pub fn draw_game(v: &View, g: &Game, hi: u32, show_hud: bool) {
     HERO_BELT.store(g.bonus_kind().min(6), std::sync::atomic::Ordering::Relaxed);
     if let Some(e) = crate::gfx::engine() {
@@ -1678,17 +2013,27 @@ pub fn draw_game(v: &View, g: &Game, hi: u32, show_hud: bool) {
         Vec2::ZERO
     };
     let v2 = View { ox: v.ox + shake.x, oy: v.oy + shake.y, ts: v.ts };
-    draw_maze(&v2, g, flash);
+    let still = |t: f32| {
+        crate::scenery::draw(g.palette_index() % 5, screen_height() * 0.84, t);
+        crate::scenery::board(v.row(-0.7, 0.05), v.row(28.7, 35.98), v.ts, palette(g.palette_index()).wall);
+    };
+    if show_hud && lean() {
+        // slow hardware: everything that stands still is one ready-made picture
+        baked(maze_key(v, g, flash), || {
+            still(8.0);
+            draw_maze(v, g, flash);
+        });
+    } else {
+        if show_hud {
+            still(get_time() as f32);
+        }
+        draw_maze(&v2, g, flash);
+    }
     crate::tricks_flat::floor(&v2, g);
     draw_dots(&v2, g);
     draw_particles(&v2, g);
     // characters vanish into the tunnels at the maze edge, as in the arcade
-    let left = v2.p(0.0, 0.0).x;
-    let right = v2.p(maze::W as f32, 0.0).x;
-    let dpi = screen_dpi_scale();
-    let mut gl = unsafe { get_internal_gl() };
-    gl.flush();
-    gl.quad_gl.scissor(Some(((left * dpi).floor() as i32, 0, ((right - left) * dpi).ceil() as i32, (screen_height() * dpi).ceil() as i32)));
+    clip_sides(&v2);
     draw_actors(&v2, g);
     crate::tricks_flat::action(&v2, g);
     crate::tricks_flat::dark(&v2, g);

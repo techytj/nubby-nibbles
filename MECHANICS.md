@@ -29,8 +29,10 @@ other side and keeps roaming for about 5 s before popping away with a sparkle (n
 tunnel). (all estimated)
 
 ## Timers
-- Fright time by level: 6,5,4,3,2,5,2,2,1,5,2,1,1,3,1,1,0,1,0 s; 5 flashes (3 if ≤1 s), 14/60 s each.
-- Each chaser caught adds 0.5 s to the power-pill timer (a Nubby Nibbles addition so a quick run of
+- Fright time falls from 7 s on level 1 to 2 s on level 25, fastest early on (about 5.7 s on level 5,
+  4.6 s on level 10, 3.7 s on level 15, 2.8 s on level 20), then to 1.2 s in endless play. Boss
+  stages keep 5 s. 5 flashes (3 if ≤2 s), 14/60 s each.
+- Each chaser caught adds 0.5 s to the power-pill timer on level 1, down to 0.1 s by level 25 (a Nubby Nibbles addition so a quick run of
   catches near the end of a pill isn't cut short). The timer is frozen during the 1 s pause after each
   catch. A caught chaser's eyes fly home, revive in the pen and step back out: about 0.9 s at the
   quickest, 2.2 s on average and 3.7 s at the longest on the level 1 maze (measured in-game; estimated).
@@ -55,7 +57,7 @@ rise with level). (all estimated)
   | World | Levels | What its corridors do | Boss | Hits | Reward |
   |---|---|---|---|---|---|
   | Neon City | 1-1 to 1-5 | Boost strips: Nubby runs at 145% on them and for 0.3 s after | Sunny | 2 | 5,000 |
-  | Jade Garden | 2-1 to 2-5 | Bamboo: Nubby can't be seen inside unless a chaser is within 2.6 tiles | Violet | 3 | 7,500 |
+  | Jade Garden | 2-1 to 2-5 | Bamboo: running through it hides Nubby from the gang for 4 s after he leaves it, unless a chaser is within 1.5 tiles. That cuts the patch down, and it grows back in 15 s | Violet | 3 | 7,500 |
   | Frost Temple | 3-1 to 3-5 | Ice: Nubby 122%, chasers 78%, and no turning back on it | Frost | 3 | 10,000 |
   | Thunder Peak | 4-1 to 4-5 | Lightning gates: open 5 s, buzz for 1 s, shut for 3.2 s to everybody | Shadow | 3 | 15,000 |
   | Ember Dojo | 5-1 to 5-5 | Fire vents: rest 4.2 s, glow for 1.2 s, blaze for 1.3 s | Blaze | 4 | 20,000 |
@@ -90,6 +92,11 @@ rise with level). (all estimated)
     on top of the usual chaser points). The hits stay down when Nubby loses a life.
   - Power pills frighten for at least 5 s here, and all four come back 6 s after the last one is
     eaten. Eating every dot doesn't end the stage; the dots come back.
+  - Waiting beside a power pill doesn't work. After 0.8 s within five steps of one the boss keeps
+    its distance; from 1.8 s the pill gutters in the boss's colour, and at 3.8 s it goes out.
+  - A frightened boss runs from Nubby, a little faster after each hit, and uses its trick to get
+    away: Sunny sprints for 1.3 s and then tires, Violet leaps away once when nearly caught,
+    Frost throws ice back, Shadow puts out the lights, Blaze leaves one burst of fire.
 - **Ending**: after the boss, the finale "The Way of Nubby" plays in the Ember Dojo (about 17 s):
   Blaze's fire burns out and he kneels, the Ember Gang drop in and bow, Master Moss ties on Nubby's
   black belt, and the former bullies cheer with Nubby as friends. Then a YOU BEAT THE GAME! card

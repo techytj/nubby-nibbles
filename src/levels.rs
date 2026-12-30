@@ -2,6 +2,7 @@
 //! every world has a trick built into its corridors, and each world's fifth level is
 //! its boss. Random mazes borrow a world's looks and trick too.
 
+use crate::tables::REGROW;
 use crate::game::Dir;
 use crate::maze::{Maze, Rng, Tile, H, W};
 
@@ -93,7 +94,7 @@ impl Trick {
     pub fn words(self) -> (&'static str, &'static str) {
         [
             ("BOOST STRIPS", "THEY SHOOT NUBBY ALONG"),
-            ("BAMBOO", "HIDE IN IT AND THE GANG LOSES YOU"),
+            ("BAMBOO", "IT HIDES YOU, THEN HAS TO GROW BACK"),
             ("ICE", "FAST, BUT NO TURNING BACK"),
             ("LIGHTNING GATES", "NOBODY GETS THROUGH WHILE LIT"),
             ("FIRE VENTS", "THEY GLOW BEFORE THEY BLAZE"),
@@ -117,7 +118,7 @@ pub struct Spot {
     /// strips, bamboo and ice come in patches: which one, and how far along
     pub group: u8,
     pub step: u8,
-    /// gates and vents: where in the cycle
+    /// gates and vents: where in the cycle. Bamboo: seconds until it has grown back
     pub clock: f32,
     /// gates: shut now. Vents: burning now
     pub live: bool,
@@ -203,7 +204,7 @@ impl Tricks {
                 if spots.iter().any(|s| s.tile == tile) || spots.len() >= 250 {
                     continue;
                 }
-                spots.push(Spot { tile, across, group: want as u8, step: k as u8, clock: (want as f32 * 0.37).fract() * cycle * 0.55, live: false });
+                spots.push(Spot { tile, across, group: want as u8, step: k as u8, clock: if kind == Trick::Bamboo { 0.0 } else { (want as f32 * 0.37).fract() * cycle * 0.55 }, live: false });
             }
         }
         let mut at = vec![0u8; (W * H) as usize];
@@ -248,6 +249,10 @@ impl Tricks {
         let (rest, warn, on) = match self.kind {
             Trick::Gate => (GATE_OPEN, GATE_WARN, GATE_LIT),
             Trick::Vent => (VENT_REST, VENT_WARN, VENT_FIRE),
+            Trick::Bamboo => {
+                self.spots.iter_mut().for_each(|s| s.clock = (s.clock - dt).max(0.0));
+                return (false, false);
+            }
             _ => return (false, false),
         };
         let gate = self.kind == Trick::Gate;
@@ -274,11 +279,32 @@ impl Tricks {
         (lit, soon)
     }
 
+    /// Take cover at `t`: true if there's bamboo there, full grown. The whole patch is
+    /// cut down by it.
+    pub fn take_cover(&mut self, t: (i32, i32)) -> bool {
+        let Some(group) = self.spot(t).filter(|s| self.kind == Trick::Bamboo && s.clock <= 0.0).map(|s| s.group) else { return false };
+        self.spots.iter_mut().filter(|s| s.group == group).for_each(|s| s.clock = REGROW);
+        true
+    }
+
+    /// How tall the bamboo stands, 0..1: it drops at once, creeps back to half its height,
+    /// and shoots up the rest of the way when it's ready.
+    pub fn grown(&self, s: &Spot) -> f32 {
+        if s.clock <= 0.0 {
+            return 1.0;
+        }
+        let gone = REGROW - s.clock;
+        let drop = 1.0 - (gone / 0.35).min(1.0);
+        let creep = 0.10 + 0.40 * (gone / REGROW).powf(1.4);
+        let last = (1.0 - s.clock / 0.5).max(0.0);
+        drop.max(creep + (1.0 - creep) * last * last)
+    }
+
     /// Back to rest, for a new life.
     pub fn rest(&mut self) {
         for s in &mut self.spots {
             s.live = false;
-            s.clock = (s.group as f32 * 0.37).fract() * 3.0;
+            s.clock = if self.kind == Trick::Bamboo { 0.0 } else { (s.group as f32 * 0.37).fract() * 3.0 };
         }
     }
 }

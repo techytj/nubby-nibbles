@@ -265,7 +265,7 @@ impl Show {
                     let x = if i % 2 == 0 { -1.5 + hash(i) * 5.0 } else { 23.5 + hash(i) * 7.0 };
                     let z = 7.5 + hash(i + 9) * 5.0;
                     let m = tr(x, 0.0, z) * Mat4::from_rotation_z((t * 0.9 + i as f32).sin() * 0.03) * Mat4::from_rotation_y(hash(i + 3) * PI) * Mat4::from_scale(Vec3::splat(3.0 + 1.6 * hash(i + 5)));
-                    self.s.put(self.kit().bamboo, m, Mat { rough: 0.5, rim: 0.7, soft: 0.1, glow: [0.03, 0.18, 0.06], ..Default::default() });
+                    self.s.put(self.kit().grove[2], m, Mat { rough: 0.5, rim: 0.7, soft: 0.1, glow: [0.03, 0.18, 0.06], ..Default::default() });
                 }
                 for (x, z, r) in [(21.0f32, 11.5f32, 1.2f32), (23.0, 12.4, 0.75), (10.4, 9.0, 0.9)] {
                     self.s.put(lib.ball, tr(x, r * 0.25, z) * Mat4::from_rotation_y(x) * sc(r * 1.3, r * 0.8, r), Mat { tint: [0.10, 0.12, 0.13], rough: 0.85, rim: 0.7, ..Default::default() });

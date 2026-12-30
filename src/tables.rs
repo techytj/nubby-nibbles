@@ -12,6 +12,11 @@ pub const EAT_PAUSE: f32 = 1.0;
 /// Seconds added to the power-pill timer each time a chaser is caught, so a
 /// quick run of catches near the end of the pill isn't cut short.
 pub const CATCH_BONUS: f32 = 0.5;
+
+/// What a catch adds on `level`: half a second at first, a tenth by the end.
+pub fn catch_bonus(level: u32) -> f32 {
+    CATCH_BONUS - 0.4 * ((level.max(1) - 1) as f32 / 24.0).min(1.0)
+}
 pub const READY_FIRST: f32 = 3.0;
 pub const READY_GRAND: f32 = 3.4;
 pub const READY_TIME: f32 = 2.0;
@@ -52,8 +57,8 @@ pub fn spec(level: u32) -> LevelSpec {
     // Nubby reaches full speed around level 12; the gang closes in all the way
     let hero = (0.82 + 0.40 * k).min(1.0);
     let chaser = 0.755 + 0.20 * k.powf(0.62);
-    // power time shrinks from 7 seconds to 3, and a little more after the story
-    let fright_time = if level <= 25 { 7.0 - 4.0 * k } else { (3.0 - (level - 25) as f32 * 0.1).max(1.5) };
+    // power time falls from 7 seconds to 2, fastest early on, and a little more after the story
+    let fright_time = if level <= 25 { 7.0 - 5.0 * k.powf(0.75) } else { (2.0 - (level - 25) as f32 * 0.1).max(1.2) };
     let elroy = 20.0 + 70.0 * k;
     LevelSpec {
         hero,
@@ -123,6 +128,15 @@ pub const BOSS_HITS: u32 = 4;
 pub const BOSS_FRIGHT: f32 = 5.0;
 /// the four power pills come back this long after the last one is eaten
 pub const BOSS_PILL_RESPAWN: f32 = 6.0;
+/// Waiting beside a power pill: how near counts (steps), when the boss starts to keep
+/// away, when the pill starts to gutter, and when it goes out.
+pub const CAMP_NEAR: u16 = 5;
+pub const CAMP_WARY: f32 = 0.8;
+pub const CAMP_WARN: f32 = 1.8;
+pub const CAMP_OUT: f32 = 3.8;
+/// How fast a frightened boss runs, and how much faster after each hit.
+pub const BOSS_FLEE: f32 = 0.70;
+pub const BOSS_FLEE_HIT: f32 = 0.03;
 pub const BOSS_HIT_POINTS: u32 = 3000;
 
 /// Boost strips: how much faster, and how long it lasts after leaving one.
@@ -139,5 +153,13 @@ pub const TURBO: f32 = 1.30;
 pub const MAGNET_REACH: f32 = 3.4;
 /// Bosses: speed of what they throw, how long ice holds Nubby, how long fire burns behind Blaze.
 pub const SHOT_SPEED: f32 = 8.0;
+/// Bamboo: Nubby never stands still, so running through it hides him for a while after he
+/// comes out (seconds), unless a chaser is this close (tiles).
+pub const HIDE_TIME: f32 = 4.0;
+/// (and this long on top, to get through the patch)
+pub const HIDE_RUN: f32 = 0.5;
+/// A patch that has hidden him is cut down, and takes this long to grow back.
+pub const REGROW: f32 = 15.0;
+pub const HIDE_SIGHT: f32 = 1.5;
 pub const FROZEN: f32 = 1.0;
 pub const FLAME_TIME: f32 = 2.4;

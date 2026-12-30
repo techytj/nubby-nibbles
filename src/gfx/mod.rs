@@ -156,6 +156,8 @@ pub struct Scene {
     pub lights: Vec<Light>,
     pub solid: Vec<Item>,
     pub clear: Vec<Item>,
+    /// solid things seen through: only their nearest surface shows
+    pub ghost: Vec<Item>,
     pub fx: Vec<Fx>,
     pub dots: Vec<[f32; 4]>,
     pub dot_size: f32,
@@ -192,6 +194,7 @@ impl Scene {
             lights: vec![],
             solid: vec![],
             clear: vec![],
+            ghost: vec![],
             fx: vec![],
             dots: vec![],
             dot_size: 0.105,
@@ -268,6 +271,7 @@ struct Targets {
 struct Pipes {
     obj: Pipeline,
     obj_clear: Pipeline,
+    obj_depth: Pipeline,
     wall: Pipeline,
     floor: Pipeline,
     sky: Pipeline,
@@ -478,6 +482,7 @@ impl Engine {
         let pipes = Pipes {
             obj: c.new_pipeline(&one, &attrs, s_obj, solid),
             obj_clear: c.new_pipeline(&one, &attrs, s_obj, clear),
+            obj_depth: c.new_pipeline(&one, &attrs, s_obj, PipelineParams { color_write: (false, false, false, false), ..solid }),
             wall: c.new_pipeline(&one, &attrs, s_wall, solid),
             floor: c.new_pipeline(&one, &attrs, s_floor, solid),
             sky: c.new_pipeline(&one, &attrs, s_sky, solid),
@@ -819,7 +824,15 @@ impl Engine {
             Self::push(c, &u);
             c.draw(0, g.n, 1);
         }
+        if !s.ghost.is_empty() {
+            c.apply_pipeline(&self.pipes.obj_depth);
+            self.items(c, &mut u, &s.ghost, (0, 0));
+        }
         see_through(true);
+        if !s.ghost.is_empty() {
+            c.apply_pipeline(&self.pipes.obj_clear);
+            self.items(c, &mut u, &s.ghost, (0, 0));
+        }
         if !s.clear.is_empty() {
             c.apply_pipeline(&self.pipes.obj_clear);
             self.items(c, &mut u, &s.clear, (0, 0));

@@ -179,6 +179,10 @@ pub enum Event {
     /// a boss is about to do something / does it
     BossWarn(Boss),
     BossTrick(Boss),
+    /// frightened, it used its trick to get away
+    BossEscape(Boss),
+    /// he waited too long beside a power pill, and the boss put it out
+    PillOut,
     /// caught by Frost's ice
     Frozen,
 }
@@ -253,8 +257,12 @@ pub struct Game {
     /// the world's trick, laid out in this maze
     pub tricks: Tricks,
     pub boost_t: f32,
-    /// in the bamboo with nobody near: the gang has lost him
+    /// been through the bamboo, and the gang has lost him: the gang has lost him
     pub hidden: bool,
+    /// how much longer the bamboo hides him
+    pub hide_t: f32,
+    /// how see-through he is, 0..1: solid again as the time runs out
+    pub veil: f32,
     /// held by ice
     pub frozen_t: f32,
     pub present: Option<Present>,
@@ -265,6 +273,12 @@ pub struct Game {
     pub boss_t: f32,
     pub boss_warn: f32,
     pub boss_act: f32,
+    /// how long he's hung about by a power pill, and which
+    pub camp: f32,
+    pub camp_pill: (i32, i32),
+    /// how long the boss has been running from him, and when it last used its trick to get away
+    pub flee_t: f32,
+    pub flee_trick: f32,
     /// where Violet will land
     pub boss_spot: (i32, i32),
     pub shots: Vec<Shot>,
@@ -470,12 +484,18 @@ impl Game {
             tricks,
             boost_t: 0.0,
             hidden: false,
+            hide_t: 0.0,
+            veil: 0.0,
             frozen_t: 0.0,
             present: None,
             last_gift: None,
             gift_t: [0.0; 4],
             boss_t: 0.0,
             boss_warn: 0.0,
+            camp: 0.0,
+            camp_pill: (-1, -1),
+            flee_t: 0.0,
+            flee_trick: 0.0,
             boss_act: 0.0,
             boss_spot: (0, 0),
             shots: Vec::new(),
@@ -634,6 +654,8 @@ impl Game {
         self.tricks.rest();
         self.boost_t = 0.0;
         self.hidden = false;
+        self.veil = 0.0;
+        self.hide_t = 0.0;
         self.frozen_t = 0.0;
         self.present = None;
         self.gift_t = [0.0; 4];
@@ -646,6 +668,9 @@ impl Game {
         self.mode_idx = 0;
         self.mode_t = 0.0;
         self.fright_t = 0.0;
+        self.camp = 0.0;
+        self.flee_t = 0.0;
+        self.flee_trick = 0.0;
         self.idle_t = 0.0;
         self.bonus = None;
         self.combo = 0;
@@ -1171,6 +1196,153 @@ impl Game {
         }
     }
 
+    /// How many steps every tile is from `from` (through the tunnel too).
+    fn steps(&self, from: (i32, i32)) -> Vec<u16> {
+        let mut far = vec![u16::MAX; (W * maze::H) as usize];
+        if !(0..W).contains(&from.0) {
+            return far;
+        }
+        let mut q = VecDeque::from([from]);
+        far[(from.1 * W + from.0) as usize] = 0;
+        while let Some((x, y)) = q.pop_front() {
+            let n = far[(y * W + x) as usize] + 1;
+            for d in ORDER {
+                let (dx, dy) = d.d();
+                let (nx, ny) = ((x + dx).rem_euclid(W), y + dy);
+                if (0..maze::H).contains(&ny) && self.maze.open(nx, ny) && far[(ny * W + nx) as usize] > n {
+                    far[(ny * W + nx) as usize] = n;
+                    q.push_back((nx, ny));
+                }
+            }
+        }
+        far
+    }
+
+    /// The boss has seen what he's up to, waiting by that pill.
+    pub fn wary(&self) -> bool {
+        self.boss_hp > 0 && self.camp >= CAMP_WARY
+    }
+
+    /// How close the pill at `t` is to being put out, 0..1.
+    pub fn guttering(&self, t: (i32, i32)) -> f32 {
+        if self.boss_hp > 0 && t == self.camp_pill { ((self.camp - CAMP_WARN) / (CAMP_OUT - CAMP_WARN)).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    /// Boss stage: hanging about beside a power pill makes the boss keep its distance,
+    /// and in the end put the pill out.
+    fn watch_pills(&mut self, dt: f32) {
+        let i = self.boss_slot();
+        let fit = self.boss_hp > 0 && self.boss_stage() && self.ghosts[i].state == GState::Active && self.fright_t <= 0.0 && self.gift(Gift::Freeze) <= 0.0;
+        if !fit {
+            self.camp = 0.0;
+            return;
+        }
+        let far = self.steps(tile_of(self.player.pos));
+        let near = (0..far.len()).filter(|&k| self.maze.dots[k] == 2 && far[k] <= CAMP_NEAR).min_by_key(|&k| far[k]);
+        let Some(k) = near else {
+            self.camp = (self.camp - dt * 2.0).max(0.0);
+            return;
+        };
+        let was = self.camp;
+        self.camp += dt;
+        self.camp_pill = (k as i32 % W, k as i32 / W);
+        if was < CAMP_WARY && self.camp >= CAMP_WARY {
+            self.ghosts[i].reverse = true;
+        }
+        if self.camp >= CAMP_OUT {
+            self.camp = 0.0;
+            self.maze.dots[k] = 0;
+            if self.maze.dots_left() == 0 {
+                self.maze.dots = self.boss_dots.clone();
+            }
+            let col = ghost_rgb(self.wears(i));
+            self.burst(center(self.camp_pill), col, 30, 6.0);
+            self.burst(center(self.camp_pill), [1.0, 1.0, 0.95], 14, 3.0);
+            self.notice = Some((format!("{} PUT THE PILL OUT! KEEP MOVING", self.boss_name()), 2.4));
+            self.events.push(Event::PillOut);
+        }
+    }
+
+    /// A frightened boss gets away in its own fashion.
+    fn boss_flee(&mut self, dt: f32) {
+        let kind = self.boss();
+        let i = kind.slot();
+        let was = self.flee_t;
+        self.flee_t += dt;
+        self.flee_trick -= dt;
+        let pos = self.ghosts[i].pos;
+        let here = tile_of(pos);
+        let v = pos - self.player.pos;
+        let first = was == 0.0;
+        match kind {
+            // a sprint, and out of breath after it
+            Boss::Sunny => {
+                if first {
+                    self.events.push(Event::BossEscape(kind));
+                }
+            }
+            // over the walls, once, when he's nearly got it
+            Boss::Violet => {
+                if self.flee_trick <= 0.0 && self.flee_t > 0.35 && v.length() < 2.6 && self.pick_landing() {
+                    self.flee_trick = 99.0;
+                    self.leap(i);
+                    self.events.push(Event::BossEscape(kind));
+                }
+            }
+            // ice thrown back over its shoulder
+            Boss::Frost => {
+                if self.flee_trick <= 0.0 && self.flee_t > 0.5 && (v.x.abs() < 0.7 || v.y.abs() < 0.7) && (2.0..9.0).contains(&v.length()) {
+                    self.flee_trick = 2.2;
+                    self.throw_shot(i, false);
+                    self.events.push(Event::BossEscape(kind));
+                }
+            }
+            // (out go the lights: see boss_step)
+            Boss::Shadow => {
+                if first {
+                    self.events.push(Event::BossEscape(kind));
+                }
+            }
+            // one burst of burning ground behind it
+            Boss::Blaze => {
+                if self.flee_t < 0.5 && self.maze.tile(here.0, here.1) == Tile::Path && !self.flames.iter().any(|f| f.0 == here) {
+                    self.flames.push((here, FLAME_TIME));
+                }
+                if first {
+                    self.events.push(Event::BossEscape(kind));
+                }
+            }
+        }
+    }
+
+    /// Violet comes down at `boss_spot`.
+    fn leap(&mut self, i: usize) {
+        let to = center(self.boss_spot);
+        self.burst(self.ghosts[i].pos, [0.7, 0.4, 1.0], 26, 6.0);
+        self.burst(to, [0.8, 0.5, 1.0], 26, 6.0);
+        let g = &mut self.ghosts[i];
+        g.pos = to;
+        g.decided = (-99, -99);
+        g.reverse = false;
+    }
+
+    /// Ice or fire down the corridor at Nubby if he's in line, else straight ahead.
+    fn throw_shot(&mut self, i: usize, fire: bool) {
+        let pos = self.ghosts[i].pos;
+        let v = self.player.pos - pos;
+        let mut dir = self.ghosts[i].dir;
+        if v.x.abs() < 0.7 || v.y.abs() < 0.7 {
+            dir = if v.x.abs() > v.y.abs() {
+                if v.x > 0.0 { Dir::Right } else { Dir::Left }
+            } else if v.y > 0.0 {
+                Dir::Down
+            } else {
+                Dir::Up
+            };
+        }
+        self.shots.push(Shot { pos: center(tile_of(pos)), dir, fire, t: 0.0 });
+    }
+
     fn target(&self, i: usize) -> (i32, i32) {
         let pt = tile_of(self.player.pos);
         let pd = self.player.face.d();
@@ -1213,6 +1385,16 @@ impl Game {
                 let t = tile_of(g.pos);
                 if self.maze.tile(t.0, t.1) == Tile::Tunnel {
                     sp.tunnel
+                } else if g.fright && self.is_boss(i) {
+                    let hits = (self.boss_full() - self.boss_hp) as f32;
+                    let sprint = match self.boss() {
+                        Boss::Sunny if self.flee_t < 1.3 => 1.45,
+                        Boss::Sunny => 0.92,
+                        // (four hits is a lot, and the fire makes it a long way round)
+                        Boss::Blaze => 0.86,
+                        _ => 1.0,
+                    };
+                    (BOSS_FLEE + BOSS_FLEE_HIT * hits) * sprint
                 } else if g.fright {
                     sp.fright_chaser
                 } else if self.is_boss(i) {
@@ -1332,6 +1514,9 @@ impl Game {
                 }
                 let target = self.target(i);
                 let fright = self.ghosts[i].fright;
+                // a boss that's frightened, or that smells a trap, picks the way that leads
+                // furthest from him
+                let away = if self.is_boss(i) && (fright || self.wary()) { Some(self.steps(tile_of(self.player.pos))) } else { None };
                 let (m, tricks) = (&self.maze, &self.tricks);
                 let open = |x: i32, y: i32| m.open(x, y) && !tricks.shut((x, y));
                 let rng = &mut self.rng;
@@ -1339,6 +1524,20 @@ impl Game {
                 advance(&mut g.pos, &mut g.dir, &mut g.decided, dist, |t, d| {
                     if t.0 < 0 || t.0 >= W {
                         return d;
+                    }
+                    if let Some(far) = &away {
+                        let step = |t: (i32, i32), d: Dir| (t.0 + d.d().0, t.1 + d.d().1);
+                        let at = |t: (i32, i32)| if (0..W).contains(&t.0) { far[(t.1 * W + t.0) as usize] } else { 0 };
+                        // (far enough off already: it prowls about as usual)
+                        if at(t) < 14 {
+                            let best = ORDER.into_iter().filter(|&n| n != d.opposite() && open(step(t, n).0, step(t, n).1)).max_by_key(|&n| {
+                                let a = step(t, n);
+                                // and where that leads
+                                at(a) * 4 + ORDER.into_iter().filter(|&m| m != n.opposite() && open(step(a, m).0, step(a, m).1)).map(|m| at(step(a, m))).max().unwrap_or(0)
+                            });
+                            return best.unwrap_or(d.opposite());
+                        }
+                        return choose_dir(&open, t, d, target, Some(rng));
                     }
                     choose_dir(&open, t, d, target, if fright { Some(rng) } else { None })
                 });
@@ -1364,7 +1563,7 @@ impl Game {
                 self.add_score(pts);
                 let pts = self.worth(pts);
                 // a little extra power time for every catch
-                self.fright_t += CATCH_BONUS;
+                self.fright_t += catch_bonus(self.level);
                 let col = ghost_rgb(i);
                 let g = &mut self.ghosts[i];
                 g.state = GState::Eyes;
@@ -1468,7 +1667,20 @@ impl Game {
             self.events.push(if gate { Event::GateShut } else { Event::VentFire });
         }
         let hid = self.hidden;
-        self.hidden = self.tricks.is(Trick::Bamboo, tile_of(me)) && !self.ghosts.iter().any(|g| g.state == GState::Active && !g.fright && g.pos.distance(me) < 2.6);
+        // he can't stop in the bamboo, so it goes on working for a while once he's through.
+        // A patch is only used up if it hides him
+        if self.ghosts.iter().any(|g| g.state == GState::Active && !g.fright && g.pos.distance(me) < HIDE_SIGHT) {
+            self.hide_t = 0.0;
+        } else if self.tricks.take_cover(tile_of(me)) {
+            self.hide_t = HIDE_TIME + HIDE_RUN;
+            self.burst(me, [0.35, 0.95, 0.30], 14, 4.0);
+        }
+        self.hidden = self.hide_t > 0.0;
+        self.hide_t = (self.hide_t - dt).max(0.0);
+        // the last second and a half comes and goes, less each time
+        let last = (self.hide_t / 1.5).min(1.0);
+        let want = if self.hidden { last.sqrt() * if last < 1.0 { 0.72 + 0.28 * (last * 3.0 * std::f32::consts::TAU).cos() } else { 1.0 } } else { 0.0 };
+        self.veil += (want - self.veil) * (dt * 12.0).min(1.0);
         if self.hidden && !hid {
             self.events.push(Event::Hidden);
         }
@@ -1565,7 +1777,15 @@ impl Game {
         let kind = self.boss();
         let i = kind.slot();
         let fit = self.boss_hp > 0 && self.boss_stage() && self.ghosts[i].state == GState::Active && !self.ghosts[i].fright && self.gift(Gift::Freeze) <= 0.0;
-        let want = if fit && kind == Boss::Shadow && self.boss_act > 0.0 { 1.0 } else { 0.0 };
+        let running = self.boss_hp > 0 && self.boss_stage() && self.ghosts[i].state == GState::Active && self.ghosts[i].fright && self.gift(Gift::Freeze) <= 0.0;
+        if running {
+            self.boss_flee(dt);
+        } else if !self.ghosts[i].fright {
+            self.flee_t = 0.0;
+            self.flee_trick = 0.0;
+        }
+        self.watch_pills(dt);
+        let want = if kind == Boss::Shadow && (fit && self.boss_act > 0.0 || running) { 1.0 } else { 0.0 };
         self.dark = approach(self.dark, want, dt * 2.4);
         if !fit {
             self.boss_warn = 0.0;
@@ -1618,7 +1838,6 @@ impl Game {
 
     fn boss_trick(&mut self, kind: Boss, i: usize) {
         self.events.push(Event::BossTrick(kind));
-        let pos = self.ghosts[i].pos;
         let me = self.player.pos;
         match kind {
             Boss::Violet => {
@@ -1626,30 +1845,13 @@ impl Game {
                 if to.distance(me) < 3.5 {
                     return; // he's walked right up to it: no pouncing
                 }
-                self.burst(pos, [0.7, 0.4, 1.0], 26, 6.0);
-                self.burst(to, [0.8, 0.5, 1.0], 26, 6.0);
-                let g = &mut self.ghosts[i];
-                g.pos = to;
-                g.decided = (-99, -99);
-                g.reverse = false;
+                self.leap(i);
             }
             Boss::Frost | Boss::Blaze => {
                 if kind == Boss::Blaze && self.boss_hp > 1 {
                     return;
                 }
-                // down the corridor at Nubby if he's in line, else straight ahead
-                let v = me - pos;
-                let mut dir = self.ghosts[i].dir;
-                if v.x.abs() < 0.7 || v.y.abs() < 0.7 {
-                    dir = if v.x.abs() > v.y.abs() {
-                        if v.x > 0.0 { Dir::Right } else { Dir::Left }
-                    } else if v.y > 0.0 {
-                        Dir::Down
-                    } else {
-                        Dir::Up
-                    };
-                }
-                self.shots.push(Shot { pos: center(tile_of(pos)), dir, fire: kind == Boss::Blaze, t: 0.0 });
+                self.throw_shot(i, kind == Boss::Blaze);
             }
             _ => {}
         }
@@ -2019,6 +2221,68 @@ mod tests {
     }
 
     #[test]
+    fn bamboo_goes_on_hiding_him() {
+        let mut g = at(6);
+        let spot = g.tricks.spots[0].tile;
+        let far = g.tricks.spots.iter().map(|s| s.tile).max_by_key(|t| (t.0 - spot.0).abs() + (t.1 - spot.1).abs()).unwrap();
+        alone(&mut g);
+        g.player.pos = center(spot);
+        g.run_tricks(DT);
+        assert!(g.hidden, "the bamboo didn't hide him");
+        assert_eq!(g.target(0), (25, -3), "the gang still knows where he is");
+        // cut down: running back into it does nothing
+        assert!(g.tricks.grown(&g.tricks.spots[0].clone()) > 0.9, "it should take a moment to fall");
+        for _ in 0..((HIDE_TIME + HIDE_RUN - 0.2) / DT) as usize {
+            g.run_tricks(DT);
+        }
+        assert!(g.hidden, "it stopped too soon");
+        for _ in 0..(0.5 / DT) as usize {
+            g.run_tricks(DT);
+        }
+        assert!(!g.hidden, "a cut patch went on hiding him");
+        // the others are still standing, and using one leaves the first alone
+        g.player.pos = center(far);
+        g.run_tricks(DT);
+        assert!(g.hidden);
+        // back after fifteen seconds, and not before
+        g.player.pos = vec2(14.0, 23.5);
+        for _ in 0..((REGROW - HIDE_TIME - HIDE_RUN - 0.8) / DT) as usize {
+            g.run_tricks(DT);
+        }
+        assert!(!g.tricks.take_cover(spot), "it grew back too soon");
+        for _ in 0..(1.0 / DT) as usize {
+            g.run_tricks(DT);
+        }
+        // spotted going in: no cover, and the patch isn't wasted
+        g.hide_t = 0.0;
+        g.player.pos = center(spot);
+        g.ghosts[0].state = GState::Active;
+        g.ghosts[0].pos = g.player.pos + vec2(1.2, 0.0);
+        g.run_tricks(DT);
+        assert!(!g.hidden, "nobody saw him from a tile away");
+        g.ghosts[0].pos = vec2(1.5, 1.5);
+        g.run_tricks(DT);
+        assert!(g.hidden, "it never grew back");
+    }
+
+    #[test]
+    fn a_frozen_chaser_can_be_eaten_if_edible() {
+        for edible in [true, false] {
+            let mut g = at(1);
+            alone(&mut g);
+            g.gift_t[2] = 3.0;
+            g.ghosts[0].state = GState::Active;
+            g.ghosts[0].pos = g.player.pos;
+            g.ghosts[0].fright = edible;
+            g.fright_t = if edible { 3.0 } else { 0.0 };
+            g.check_collisions();
+            assert_eq!(g.events.contains(&Event::GhostEaten), edible);
+            assert_eq!(g.ghosts[0].state == GState::Eyes, edible);
+            assert_ne!(g.phase, Phase::Dying, "a frozen chaser hurt him");
+        }
+    }
+
+    #[test]
     fn vents_burn_and_a_shield_saves() {
         for shield in [false, true] {
             let mut g = at(21);
@@ -2170,6 +2434,97 @@ mod tests {
         for j in jobs {
             let (level, eaten, cleared) = j.join().unwrap();
             assert!(eaten > 60 || cleared > 0, "level {level}: only {eaten} dots in a minute");
+        }
+    }
+
+    /// A bot fights a boss. `camp`: wait beside a power pill for the boss to come, eat it,
+    /// catch the boss. Otherwise: lead it about, and go for a pill with it on his heels.
+    /// Returns (seconds taken, hits landed, times caught).
+    fn fight(w: u32, seed: u64, camp: bool) -> (f32, u32, u32) {
+        let mut g = Game::new(Mode::Classic, seed, false);
+        g.start_at(w * 5 + 5);
+        g.phase = Phase::Playing;
+        let i = g.boss_slot();
+        let full = g.boss_hp;
+        let (mut t, mut hurt) = (0.0, 0);
+        while t < 150.0 && g.boss_hp > 0 {
+            t += DT;
+            g.lives = 9;
+            let me = tile_of(g.player.pos);
+            let boss = g.ghosts[i].pos;
+            let near = boss.distance(g.player.pos);
+            let out = g.ghosts[i].state == GState::Active;
+            let mut pill: Option<((i32, i32), i32)> = None;
+            for y in 0..maze::H {
+                for x in 0..W {
+                    let d = (x - me.0).abs() + (y - me.1).abs();
+                    if g.maze.dots[(y * W + x) as usize] == 2 && pill.is_none_or(|p| d < p.1) {
+                        pill = Some(((x, y), d));
+                    }
+                }
+            }
+            let burning = |t: (i32, i32)| g.flames.iter().any(|f| f.0 == t);
+            let want = if out && g.ghosts[i].fright {
+                path_dir(&g.maze, me, tile_of(boss))
+            } else if let Some((p, d)) = pill {
+                let go = path_dir(&g.maze, me, p);
+                if camp {
+                    // stay two tiles off, to and fro, until the boss is close
+                    if out && near < 4.5 || d > 3 { go } else if d < 2 { go.map(|d| d.opposite()) } else { Some(g.player.dir.opposite()) }
+                } else if out && near < 7.0 {
+                    go
+                } else {
+                    Some(g.ai_dir())
+                }
+            } else {
+                Some(g.ai_dir())
+            };
+            let want = want.unwrap_or(g.player.dir);
+            let (dx, dy) = want.d();
+            g.player.want = if burning((me.0 + dx, me.1 + dy)) { want.opposite() } else { want };
+            g.update(DT);
+            hurt += g.events.drain(..).filter(|e| matches!(e, Event::Death)).count() as u32;
+        }
+        (t, full - g.boss_hp, hurt)
+    }
+
+    /// Waiting beside a power pill for the boss to walk up used to beat every one of them.
+    #[test]
+    fn waiting_by_a_pill_doesnt_beat_a_boss() {
+        for w in 0..5u32 {
+            let go = |camp| (0..12u64).map(move |s| std::thread::spawn(move || fight(w, s * 31 + 5, camp))).collect::<Vec<_>>().into_iter().map(|j| j.join().unwrap().1).filter(|&h| h == levels::BOSSES[w as usize].hits()).count();
+            let (camped, hunted) = (go(true), go(false));
+            assert!(camped <= 3, "{:?}: waiting by a pill won {camped} of 12", levels::BOSSES[w as usize]);
+            assert!(hunted >= 6, "{:?}: a fair fight won only {hunted} of 12", levels::BOSSES[w as usize]);
+        }
+        // the pill goes out, and nothing else does
+        let mut g = at(5);
+        let n = (W * maze::H) as usize;
+        let k = (0..n).find(|&k| g.maze.dots[k] == 2).unwrap();
+        g.ghosts[0].state = GState::Active;
+        let i = g.boss_slot();
+        g.ghosts[i].state = GState::Active;
+        g.player.pos = center((k as i32 % W, k as i32 / W));
+        let before = g.maze.dots.iter().filter(|&&d| d == 2).count();
+        for _ in 0..((CAMP_OUT + 0.1) / DT) as usize {
+            g.watch_pills(DT);
+        }
+        assert_eq!(g.maze.dots[k], 0);
+        assert_eq!(g.maze.dots.iter().filter(|&&d| d == 2).count(), before - 1);
+        assert!(g.events.contains(&Event::PillOut));
+    }
+
+    /// Prints how the fights go: cargo test --release boss_fights -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn boss_fights() {
+        for camp in [true, false] {
+            for w in 0..5u32 {
+                let r: Vec<_> = (0..12u64).map(|s| std::thread::spawn(move || fight(w, s * 31 + 5, camp))).collect::<Vec<_>>().into_iter().map(|j| j.join().unwrap()).collect();
+                let n = r.len() as f32;
+                let won = r.iter().filter(|x| x.1 == levels::BOSSES[w as usize].hits()).count();
+                println!("{} {:?}: won {won}/12, {:.0} s, {:.1} hits, caught {:.1}", if camp { "camper" } else { "hunter" }, levels::BOSSES[w as usize], r.iter().map(|x| x.0).sum::<f32>() / n, r.iter().map(|x| x.1 as f32).sum::<f32>() / n, r.iter().map(|x| x.2 as f32).sum::<f32>() / n);
+            }
         }
     }
 }

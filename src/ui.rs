@@ -96,7 +96,7 @@ pub fn meter(r: Rect, k: f32, c: Color) {
 
 pub fn draw_rectangle(x: f32, y: f32, w: f32, h: f32, c: Color) {
     // covering the whole screen, or a hairline: leave square
-    if !crate::hud::on() || w >= screen_width() * 0.98 || w.min(h) < 5.0 {
+    if w >= screen_width() * 0.98 || w.min(h) < 5.0 {
         macroquad::prelude::draw_rectangle(x, y, w, h, c);
         return;
     }
@@ -106,7 +106,7 @@ pub fn draw_rectangle(x: f32, y: f32, w: f32, h: f32, c: Color) {
 }
 
 pub fn draw_rectangle_lines(x: f32, y: f32, w: f32, h: f32, t: f32, c: Color) {
-    if !crate::hud::on() || w.min(h) < 5.0 {
+    if w.min(h) < 5.0 {
         macroquad::prelude::draw_rectangle_lines(x, y, w, h, t, c);
         return;
     }

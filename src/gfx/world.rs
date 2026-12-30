@@ -190,6 +190,9 @@ pub struct Stage {
     shield: f32,
     rings: Vec<(Vec3, f32, f32, [f32; 3])>,
     motes: Vec<(Vec3, Vec3, f32)>,
+    /// who's frozen (Nubby last), and the ice flying off them when it breaks
+    ice: [bool; 5],
+    shards: Vec<(Vec3, Vec3, f32, f32)>,
     shock: Option<(Vec3, f32)>,
     pulse: f32,
     eye: Vec3,
@@ -220,6 +223,8 @@ impl Stage {
             shield: 0.0,
             rings: vec![],
             motes: vec![],
+            ice: [false; 5],
+            shards: vec![],
             shock: None,
             pulse: 0.0,
             eye: Vec3::ZERO,
@@ -383,6 +388,29 @@ impl Stage {
                 self.shock = None;
             }
         }
+        for m in &mut self.shards {
+            m.0 += m.1 * dt;
+            m.1.y -= dt * 13.0;
+            if m.0.y < 0.06 && m.1.y < 0.0 {
+                m.0.y = 0.06;
+                m.1 *= vec3(0.55, -0.32, 0.55);
+            }
+            m.2 -= dt;
+        }
+        self.shards.retain(|m| m.2 > 0.0);
+        for i in 0..5usize {
+            let now = tricks::iced(g, i) > 0.0;
+            if self.ice[i] && !now && g.phase == Phase::Playing && !calm {
+                let p = if i == 4 { g.player.pos } else { g.ghosts[i].pos };
+                for n in 0..11 {
+                    let a = n as f32 * 2.399 + i as f32;
+                    let v = 1.8 + 2.4 * ((n * 7 + i) % 5) as f32 / 4.0;
+                    self.shards.push((vec3(p.x + a.cos() * 0.5, 0.4 + 0.1 * (n % 7) as f32, p.y + a.sin() * 0.5), vec3(a.cos() * v, 3.0 + (n % 4) as f32, a.sin() * v), 0.75 + 0.05 * (n % 5) as f32, 0.09 + 0.03 * (n % 4) as f32));
+                }
+                self.rings.push((vec3(p.x, 0.1, p.y), 0.0, 0.45, [0.5, 1.2, 1.7]));
+            }
+            self.ice[i] = now;
+        }
         let left = g.maze.dots_left();
         if left + 1 == self.dots && self.motes.len() < 40 {
             for i in 0..3 {
@@ -511,9 +539,18 @@ impl Stage {
                 if g.frozen_t > 0.0 {
                     p.at.x += (self.clock * 60.0).sin() * 0.02;
                 }
+                let first = s.solid.len();
                 chars::hero(s, lib, &p, m, belt, g.time);
-                s.light(p.at + vec3(0.0, 1.0, 0.0), 6.5, chars::MINT, 2.1);
-                s.feet.push([pl.pos.x, pl.pos.y, p.at.y, 0.95]);
+                let ice = tricks::iced(g, 4);
+                if ice > 0.0 {
+                    tricks::frost(&mut s.solid[first..], ice, false);
+                    tricks::rime(s, &e.kit, vec3(p.at.x, 0.0, p.at.z), HERO_R, ice, g.frozen_t, self.clock, 4);
+                }
+                if g.veil > 0.01 {
+                    tricks::veil(s, first, g.veil);
+                }
+                s.light(p.at + vec3(0.0, 1.0, 0.0), 6.5, chars::MINT, 2.1 - 1.2 * g.veil);
+                s.feet.push([pl.pos.x, pl.pos.y, p.at.y, 0.95 - 0.45 * g.veil]);
                 if g.shield_t > 0.0 && matches!(ph, Phase::Playing | Phase::EatPause) {
                     chars::shield(s, lib, p.at + vec3(0.0, HERO_R, 0.0), HERO_R, (g.shield_t * 2.0).min(1.0), g.shield_hit, self.clock);
                     s.light(p.at + vec3(0.0, 1.6, 0.0), 7.0, [0.15, 0.8, 1.1], 1.6);
@@ -582,10 +619,21 @@ impl Stage {
                 Dir::Left => vec2(-1.0, 0.0),
                 _ => vec2(1.0, 0.0),
             };
-            let t = if g.phase == Phase::Playing || g.demo { g.time } else { self.clock * 0.6 };
+            // (somebody frozen stops in mid-stride, cloth and all, and rattles as it thaws)
+            let ice = tricks::iced(g, i);
+            let thaw = g.gift(crate::levels::Gift::Freeze);
+            if ice > 0.0 && thaw < 0.7 {
+                p.at.x += (self.clock * 70.0 + i as f32).sin() * 0.035 * (1.0 - thaw / 0.7);
+            }
+            let t = if ice > 0.0 { i as f32 * 1.7 } else if g.phase == Phase::Playing || g.demo { g.time } else { self.clock * 0.6 };
             let reg = if boss { g.boss_regalia() } else { Regalia::None };
             let who = g.wears(i);
+            let first = s.solid.len();
             chars::chaser(s, lib, &p, who, mood, look, reg, t);
+            if ice > 0.0 {
+                tricks::frost(&mut s.solid[first..], ice, gh.fright);
+                tricks::rime(s, &e.kit, vec3(p.at.x, 0.0, p.at.z), p.r, ice, thaw, self.clock, i);
+            }
             let c = match mood {
                 Mood::Scared(false) => [0.12, 0.28, 1.3],
                 Mood::Scared(true) => [0.9, 0.95, 1.1],
@@ -623,10 +671,31 @@ impl Stage {
                         let k = ((self.born - 0.35 - d * 0.045) * 2.6).clamp(0.0, 1.0);
                         if k > 0.0 {
                             let drop = (1.0 - k) * (1.0 - k) * 3.0;
-                            s.dots.push([fx, 0.30 + drop, fz, k]);
+                            // (in the bamboo they float a little higher and larger)
+                            let up = if g.tricks.is(crate::levels::Trick::Bamboo, (x, y)) { 1.0 } else { 0.0 };
+                            s.dots.push([fx, 0.30 + 0.14 * up + drop, fz, k * (1.0 + 0.30 * up)]);
                         }
                     }
-                    _ => chars::pill(s, lib, vec3(fx, 0.0, fz), if blink { 0.44 } else { 0.36 }, c, self.clock),
+                    _ => {
+                        // one the boss is putting out shrinks and stutters in the boss's colour
+                        let out = g.guttering((x, y));
+                        let (mut c, mut r) = (c, if blink { 0.44 } else { 0.36 });
+                        if out > 0.0 {
+                            let b = crate::tricks_flat::boss_color(g.boss());
+                            let q = (out * 2.0).min(1.0);
+                            let stutter = 0.55 + 0.45 * (self.clock * (14.0 + 22.0 * out)).sin();
+                            for (c, b) in c.iter_mut().zip([b.r, b.g, b.b]) {
+                                *c = (*c + (b - *c) * q) * (1.0 - 0.6 * out * stutter);
+                            }
+                            r *= 1.0 - 0.45 * out;
+                            for k in 0..8 {
+                                let a = k as f32 * std::f32::consts::TAU / 8.0 + self.clock * 2.0;
+                                let d = 1.5 - 1.05 * out;
+                                s.sprite(GLOW, vec3(fx + a.cos() * d, 0.5, fz + a.sin() * d), 0.55, [b.r * 1.6, b.g * 1.6, b.b * 1.6], 0.9);
+                            }
+                        }
+                        chars::pill(s, lib, vec3(fx, 0.0, fz), r, c, self.clock)
+                    }
                 }
             }
         }
@@ -652,6 +721,11 @@ impl Stage {
         }
         for (p, _, l) in &self.motes {
             s.sprite(SPARK, *p, 0.10 + 0.10 * l, [c[0] * 1.6, c[1] * 1.6, c[2] * 1.6], (l * 3.0).min(1.0));
+        }
+        for (n, (p, _, l, r)) in self.shards.iter().enumerate() {
+            let k = (l * 4.0).min(1.0);
+            let spin = l * (7.0 + n as f32 % 5.0);
+            s.put(lib.gem, Mat4::from_translation(*p) * Mat4::from_rotation_y(spin) * Mat4::from_rotation_z(spin * 1.3) * Mat4::from_scale(vec3(*r, r * 2.0, *r) * k), Mat { tint: [0.60, 0.88, 1.0], glow: [0.10, 0.40, 0.65], rough: 0.05, rim: 1.4, style: 3.0, ..Default::default() });
         }
         for (p, a, life, col) in &self.rings {
             if *a > 0.0 {

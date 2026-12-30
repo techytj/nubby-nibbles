@@ -28,6 +28,7 @@ mod update;
 #[cfg(target_os = "android")]
 mod android;
 mod render;
+mod scenery;
 mod scores;
 mod story;
 mod tables;
@@ -42,6 +43,15 @@ use game::{Dir, Event, GState, Game, Mode, Phase};
 use macroquad::prelude::*;
 use render::View;
 use ui::{draw_rectangle, draw_rectangle_lines};
+
+/// What the graphics driver calls itself.
+fn gpu_name() -> String {
+    const GL_RENDERER: u32 = 0x1F01;
+    unsafe {
+        let p = macroquad::miniquad::gl::glGetString(GL_RENDERER);
+        if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p as *const _).to_string_lossy().into_owned() }
+    }
+}
 
 /// Running on a software renderer (the Windows download's bundled Mesa, or Mesa
 /// asked for by hand)? Smoothing edges with 4x MSAA costs those far too much.
@@ -189,6 +199,8 @@ struct App {
     curtain_for: (Screen, u32),
     /// steps down on TV boxes that can't keep up
     pace: pace::Pace,
+    /// the graphics chip `pace` is about
+    gpu: String,
     /// graphics waiting to be changed, at the next join between screens
     restyle: Restyle,
     /// best score for each leaderboard (mode x starting lives)
@@ -618,6 +630,7 @@ impl App {
                 Event::Boost => Fx::Boost,
                 Event::Slide => Fx::Slide,
                 Event::Hidden => Fx::Hide,
+                Event::PillOut => Fx::VentFire,
                 Event::GateSoon => Fx::GateWarn,
                 Event::GateShut => Fx::GateShut,
                 Event::VentSoon => Fx::VentWarn,
@@ -627,11 +640,11 @@ impl App {
                 Event::BossWarn(Boss::Frost) => Fx::FrostWarn,
                 Event::BossWarn(Boss::Shadow) => Fx::ShadowWarn,
                 Event::BossWarn(Boss::Blaze) => Fx::BlazeWarn,
-                Event::BossTrick(Boss::Sunny) => Fx::SunnyGo,
-                Event::BossTrick(Boss::Violet) => Fx::VioletGo,
-                Event::BossTrick(Boss::Frost) => Fx::FrostGo,
-                Event::BossTrick(Boss::Shadow) => Fx::ShadowGo,
-                Event::BossTrick(Boss::Blaze) => Fx::BlazeGo,
+                Event::BossTrick(Boss::Sunny) | Event::BossEscape(Boss::Sunny) => Fx::SunnyGo,
+                Event::BossTrick(Boss::Violet) | Event::BossEscape(Boss::Violet) => Fx::VioletGo,
+                Event::BossTrick(Boss::Frost) | Event::BossEscape(Boss::Frost) => Fx::FrostGo,
+                Event::BossTrick(Boss::Shadow) | Event::BossEscape(Boss::Shadow) => Fx::ShadowGo,
+                Event::BossTrick(Boss::Blaze) | Event::BossEscape(Boss::Blaze) => Fx::BlazeGo,
                 Event::Frozen => Fx::Frozen,
             };
             self.audio.fx(f);
@@ -1347,19 +1360,9 @@ impl App {
     fn panel_button(&self, r: Rect, label: &str, edge: Color, sel: bool, px: f32) {
         let ts = px * 7.5;
         let pulse = 0.5 + 0.5 * (get_time() as f32 * 4.0).sin();
-        if hud::on() {
-            ui::glass(r, ts, edge, if sel { 0.75 + 0.25 * pulse } else { 0.0 });
-            return font::centered(label, r.x + r.w / 2.0, r.y + r.h / 2.0 - px * 1.2 * 3.5, (px * 1.2).min(r.w * 0.88 / font::text_w(label, 1.0).max(0.1)), WHITE, if sel { 1.0 } else { 0.3 });
-        }
-        draw_rectangle(r.x, r.y, r.w, r.h, Color::new(edge.r * 0.16, edge.g * 0.14, edge.b * 0.16, if sel { 0.85 } else { 0.55 }));
-        if sel {
-            for q in 0..3 {
-                let g = q as f32 * ts * 0.12;
-                draw_rectangle_lines(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g, ts * 0.1, Color::new(edge.r, edge.g, edge.b, (0.5 - q as f32 * 0.15) * (0.6 + 0.4 * pulse)));
-            }
-        }
-        draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.08, Color::new(edge.r, edge.g, edge.b, if sel { 1.0 } else { 0.5 }));
-        font::centered(label, r.x + r.w / 2.0, r.y + r.h / 2.0 - px * 1.2 * 3.5, px * 1.2, WHITE, if sel { 1.0 } else { 0.3 });
+        ui::glass(r, ts, edge, if sel { 0.75 + 0.25 * pulse } else { 0.0 });
+        let p = (px * 1.2).min(r.w * 0.88 / font::text_w(label, 1.0).max(0.1));
+        font::centered(label, r.x + r.w / 2.0, r.y + r.h / 2.0 - p * 3.5, p, WHITE, if sel { 1.0 } else { 0.3 });
     }
 
     fn draw_entry(&mut self, v: &View) {
@@ -1440,7 +1443,9 @@ impl App {
                 Some(c) => format!("look={}\n", if c { "classic" } else { "new" }),
                 None => String::new(),
             };
-            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\n{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step));
+            // (only once it's decided; a PC with a good chip is never asked)
+            let newlook = if self.gpu.is_empty() || !(self.pace.step == 2 || cfg!(target_os = "android") && self.pace.settled()) { String::new() } else { format!("newlook={} {}\n", if self.pace.step == 2 { "no" } else { "yes" }, self.gpu) };
+            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\n{newlook}{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step));
         }
     }
 
@@ -3042,12 +3047,12 @@ fn finish_self_test(app: &App) {
     let held = (fg.fright_t - after_catch).abs() < 1e-4 && fg.phase == Phase::EatPause;
     let bonus_ok = (after_catch - (1.0 - 1.0 / 120.0 + tables::CATCH_BONUS)).abs() < 0.02;
     let (s1t, s9t) = (tables::spec(1), tables::spec(9));
-    let table_ok = s1t.fright_time == 7.0 && s1t.flashes == 5 && (5.5..6.0).contains(&s9t.fright_time) && (tables::spec(25).fright_time - 3.0).abs() < 0.01 && tables::spec(60).fright_time == 1.5;
+    let table_ok = s1t.fright_time == 7.0 && s1t.flashes == 5 && (4.5..5.2).contains(&s9t.fright_time) && (tables::spec(25).fright_time - 2.0).abs() < 0.01 && tables::spec(60).fright_time == 1.2;
     let (elo, eavg, ehi) = game::eyes_return_times(Mode::Classic, 1);
     let eyes_ok = ehi < 8.0 && elo > 0.0;
     let timing_ok = held && bonus_ok && table_ok && eyes_ok;
     let timing_detail = format!(
-        "pill lasts 7s on level 1, a little less every level, 3s at the end of the story, never under 1.5s: {}; timer frozen during catch pause: {}; catch adds {:.1}s (1.0s pill left {:.2}s after a catch): {}; eaten chaser back in the maze after {:.1}s fastest, {:.1}s average, {:.1}s slowest",
+        "pill lasts 7s on level 1, a little less every level, 2s at the end of the story, never under 1.2s: {}; timer frozen during catch pause: {}; catch adds {:.1}s (1.0s pill left {:.2}s after a catch): {}; eaten chaser back in the maze after {:.1}s fastest, {:.1}s average, {:.1}s slowest",
         table_ok, held, tables::CATCH_BONUS, after_catch, bonus_ok, elo, eavg, ehi
     );
     let steps = vec![
@@ -3158,7 +3163,7 @@ async fn game_main() {
         for lv in [1u32, 5, 9] {
             let sp = tables::spec(lv);
             let (lo, avg, hi) = game::eyes_return_times(Mode::Classic, lv);
-            println!("level {lv}: pill {:.0}s, {} flashes, catch bonus {:.1}s, eaten chaser back in {:.1}s / {:.1}s / {:.1}s (fastest / average / slowest)", sp.fright_time, sp.flashes, tables::CATCH_BONUS, lo, avg, hi);
+            println!("level {lv}: pill {:.1}s, {} flashes, catch bonus {:.1}s, eaten chaser back in {:.1}s / {:.1}s / {:.1}s (fastest / average / slowest)", sp.fright_time, sp.flashes, tables::catch_bonus(lv), lo, avg, hi);
         }
         return;
     }
@@ -3288,6 +3293,7 @@ async fn game_main() {
         look_picked: load_classic(),
         curtain: 0.0,
         curtain_for: (Screen::Intro, 0),
+        gpu: String::new(),
         pace: pace::Pace::new(if cfg!(target_os = "android") { load_num("pace", 2, 0) } else { 0 }, (cfg!(target_os = "android") && !tour::ON) || arg("--slow").is_some()),
         restyle: Restyle::No,
         hi: if check_mode { [0; scores::COUNT] } else { load_hi() },
@@ -3452,6 +3458,36 @@ async fn game_main() {
             app.game.gift_t[k.min(3)] = 4.0;
             app.game.present = Some(game::Present { kind: levels::GIFTS[(k + 1) % 4], tile: (6, 5), t: 1.0 });
         }
+        // --lit: every gate shut and every vent burning
+        if args.iter().any(|a| a == "--lit") {
+            let at = if app.game.tricks.kind == levels::Trick::Gate { levels::GATE_OPEN + levels::GATE_WARN } else { levels::VENT_REST + levels::VENT_WARN };
+            app.game.tricks.spots.iter_mut().for_each(|s| s.clock = at);
+            app.game.phase = Phase::Playing;
+        }
+        // --regrow S: every patch of bamboo S seconds from being back
+        if let Some(s) = arg("--regrow").and_then(|v| v.parse::<f32>().ok()) {
+            app.game.tricks.spots.iter_mut().for_each(|p| p.clock = s);
+            app.game.phase = Phase::Playing;
+        }
+        // --hidden: just out of the bamboo; --frozen: caught in Frost's ice
+        if args.iter().any(|a| a == "--hidden") {
+            app.game.hide_t = 99.0;
+        }
+        if args.iter().any(|a| a == "--frozen") {
+            app.game.frozen_t = 99.0;
+        }
+        // --hero-at X,Y
+        if let Some((x, y)) = arg("--hero-at").and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)))) {
+            app.game.player.pos = vec2(x + 0.5, y + 0.5);
+        }
+        // --camp S: he has been S seconds beside a power pill
+        if let Some(s) = arg("--camp").and_then(|v| v.parse::<f32>().ok()) {
+            let k = app.game.maze.dots.iter().rposition(|&d| d == 2).unwrap_or(0) as i32;
+            app.game.camp = s;
+            app.game.camp_pill = (k % maze::W, k / maze::W);
+            app.game.player.pos = vec2((k % maze::W) as f32 - 1.5, (k / maze::W) as f32 + 0.5);
+            app.game.phase = Phase::Playing;
+        }
         if let Some(k) = arg("--trick") {
             app.game.boss_warn = if k == "warn" { 0.7 } else { 0.02 };
             app.game.boss_spot = (20, 23);
@@ -3531,6 +3567,25 @@ async fn game_main() {
     // the original look: chosen in Settings, or by default where graphics are drawn in
     // software (--flat, --quality: for tests)
     let classic = args.iter().any(|a| a == "--flat") || (quality.is_none() && if check_mode { software_gl() } else { load_classic().unwrap_or_else(software_gl) });
+    // a chip that can't run the new look doesn't get as far as loading it
+    let gpu = arg("--gpu").unwrap_or_else(gpu_name);
+    perf::log(&format!("graphics: {gpu}"));
+    if (!check_mode || arg("--gpu").is_some()) && quality.is_none() && !tour::ON {
+        app.gpu = gpu.replace(['\n', '\r'], " ");
+        let file = hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).unwrap_or_default();
+        match pace::saved(&file, &app.gpu) {
+            // decided on an earlier run: nothing more to look at
+            Some(yes) => {
+                let step = if yes { app.pace.step.min(1) } else { 2 };
+                app.pace = pace::Pace::new(step, false);
+            }
+            None if app.pace.step == 2 || pace::too_weak(&gpu) => {
+                app.pace = pace::Pace::new(2, false);
+                app.save_settings();
+            }
+            None => {}
+        }
+    }
     if classic || app.pace.step == 2 {
         gfx::set_classic(true);
     } else {
@@ -3555,6 +3610,30 @@ async fn game_main() {
                 splash((i + 1) as f32 / STEPS as f32);
                 app.audio.frame(Scene::song(Song::Title, 0.0), get_frame_time().min(0.1)).await;
                 next_frame().await;
+            }
+            // a trial out of sight on a TV box: if it's hopeless, nobody has to watch it
+            if app.pace.watching() {
+                let mut took = vec![];
+                let began = get_time();
+                while took.len() < 20 && get_time() - began < 2.5 {
+                    if let Some(e) = gfx::engine() {
+                        e.begin_frame();
+                    }
+                    render::draw_game(&View::fit(), &warm, 0, true);
+                    if arg("--slow").as_deref() == Some("awful") {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                    }
+                    splash(1.0);
+                    next_frame().await;
+                    took.push(get_frame_time());
+                }
+                // (the first frame or two still have work left over from loading)
+                if pace::hopeless(&took[took.len().min(2)..]) {
+                    perf::log("pace: far too slow for the new look, so Classic");
+                    app.pace.step = 2;
+                    app.set_graphics();
+                    app.save_settings();
+                }
             }
         }
         app.curtain = 1.0;
@@ -3584,10 +3663,16 @@ async fn game_main() {
             app.set_graphics();
             perf::log(&format!("pace: now {}", if hud::on() { gfx::engine().map_or("", |e| e.quality.name()) } else { "classic" }));
         }
-        let steady = hud::on() && app.restyle == Restyle::No && app.curtain == 0.0 && !app.paused && matches!(app.screen, Screen::Title | Screen::Play);
+        let steady = hud::on() && app.restyle == Restyle::No && app.curtain == 0.0 && !app.paused && matches!(app.screen, Screen::Play);
+        render::LEAN.store(app.pace.step == 2, std::sync::atomic::Ordering::Relaxed);
+        let watched = app.pace.watching();
         if app.pace.frame(get_frame_time(), steady) != pace::Verdict::Fine {
             perf::log(&format!("pace: step {} from here", app.pace.step));
             app.restyle = Restyle::Waiting;
+            app.save_settings();
+        }
+        // it has proved itself: write that down, and never check again
+        if watched && app.pace.settled() {
             app.save_settings();
         }
         if frame % 300 == 299 {
@@ -3682,6 +3767,20 @@ async fn game_main() {
         }
         app.hud_drawn = false;
         app.draw();
+        if args.iter().any(|a| a == "--cast-preview") {
+            // developer aid: the bosses, the gifts and fire, drawn large
+            clear_background(Color::new(0.03, 0.03, 0.08, 1.0));
+            let (w, r, t) = (screen_width(), screen_height() / 9.0, get_time() as f32);
+            use levels::Boss::*;
+            for (i, b) in [Sunny, Violet, Frost, Shadow, Blaze].into_iter().enumerate() {
+                render::draw_boss(vec2(w * (i as f32 + 0.5) / 5.0, r * 2.4), r * 1.2, b, t);
+            }
+            for (i, k) in levels::GIFTS.into_iter().enumerate() {
+                tricks_flat::gift(vec2(w * (i as f32 + 0.5) / 6.0, r * 6.6), r, k, t);
+            }
+            render::draw_star_trap(vec2(w * 4.5 / 6.0, r * 6.6), r, t);
+            tricks_flat::flame(vec2(w * 5.5 / 6.0, r * 7.2), r, t, 1);
+        }
         if args.iter().any(|a| a == "--ghost-preview") {
             // developer aid: the four chasers drawn large, normal / frightened / flashing / eyes
             clear_background(Color::new(0.03, 0.03, 0.08, 1.0));
