@@ -1,5 +1,7 @@
-//! The key that switches between the new look and Classic during a game. Picked in
-//! Settings (LOOK KEY), kept in settings.txt as look_key=L.
+//! The key and the controller button that switch between the new look and Classic during
+//! a game. Picked in Settings (LOOK KEY), kept in settings.txt as look_key=L and
+//! look_stick=R3.
+use crate::pad::Brand;
 use macroquad::prelude::{is_key_down, KeyCode};
 
 pub const DEFAULT: KeyCode = KeyCode::L;
@@ -50,6 +52,49 @@ const KEYS: [(KeyCode, &str); 42] = [
     (KeyCode::Backspace, "BACKSPACE"),
 ];
 
+/// The controller button: a click of one of the sticks, the only buttons that are free on
+/// every controller (on Android TV the triggers are shields too).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stick {
+    Left,
+    Right,
+}
+
+impl Stick {
+    /// As saved in settings.txt.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stick::Left => "L3",
+            Stick::Right => "R3",
+        }
+    }
+
+    /// What this controller's maker calls it: RS on Xbox, R3 on PlayStation and the rest.
+    pub fn label(self, brand: Option<Brand>) -> &'static str {
+        match (self, brand) {
+            (Stick::Left, Some(Brand::Xbox)) => "LS",
+            (Stick::Right, Some(Brand::Xbox)) => "RS",
+            _ => self.name(),
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Stick::Left => "LEFT STICK",
+            Stick::Right => "RIGHT STICK",
+        }
+    }
+
+    /// The one saved in settings.txt, or the right stick.
+    pub fn saved(settings: &str) -> Stick {
+        if settings.lines().any(|l| l.trim() == "look_stick=L3") {
+            Stick::Left
+        } else {
+            Stick::Right
+        }
+    }
+}
+
 /// What to call a key on screen; None if it can't be picked.
 pub fn name(key: KeyCode) -> Option<&'static str> {
     KEYS.iter().find(|(k, _)| *k == key).map(|(_, n)| *n)
@@ -77,6 +122,12 @@ mod tests {
             assert_eq!(saved(&format!("show_fps=1\nlook_key={n}\nlook=new\n")), k);
             assert_eq!(name(k), Some(n));
         }
+        for s in [Stick::Left, Stick::Right] {
+            assert_eq!(Stick::saved(&format!("look_key=L\nlook_stick={}\n", s.name())), s);
+        }
+        assert_eq!(Stick::saved(""), Stick::Right);
+        assert_eq!([Stick::Left, Stick::Right].map(|s| s.label(Some(Brand::Xbox))), ["LS", "RS"]);
+        assert_eq!([Stick::Left, Stick::Right].map(|s| s.label(Some(Brand::PlayStation))), ["L3", "R3"]);
         assert_eq!(saved("look=classic\n"), DEFAULT);
         assert_eq!(saved("look_key=W\n"), DEFAULT);
     }

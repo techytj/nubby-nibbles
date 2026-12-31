@@ -139,8 +139,9 @@ pub fn draw_intro(v: &View, t: f32) {
 }
 
 /// Draw the HOW TO PLAY screen. Returns the tappable areas: 10 + page for the
-/// page tabs, 1 for BACK. `look_key` is the key that switches looks, if there is one here.
-pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>, look_key: Option<&str>) -> Vec<(Rect, usize)> {
+/// page tabs, 1 for BACK. `look` is the key and the
+/// stick click that switch looks, if they can be switched here.
+pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>, look: Option<(&str, crate::lookkey::Stick)>) -> Vec<(Rect, usize)> {
     let sw = screen_width();
     let sh = screen_height();
     draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.01, 0.01, 0.04, 0.78));
@@ -174,7 +175,7 @@ pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>, l
     }
 
     match tab {
-        0 => controls_page(v, pad, look_key),
+        0 => controls_page(v, pad, look),
         1 => characters_page(v, t),
         2 => powerups_page(v, t),
         3 => worlds_page(v, t),
@@ -217,7 +218,7 @@ fn control_block(v: &View, top_row: f32, title: &str, edge: Color, lines: &[(&st
     top_row + h
 }
 
-fn controls_page(v: &View, pad: Option<crate::pad::Brand>, look_key: Option<&str>) {
+fn controls_page(v: &View, pad: Option<crate::pad::Brand>, look: Option<(&str, crate::lookkey::Stick)>) {
     let mut kb = vec![
         ("ARROWS / WASD", "MOVE NUBBY"),
         ("SPACE", "DROP A STAR TRAP"),
@@ -226,11 +227,11 @@ fn controls_page(v: &View, pad: Option<crate::pad::Brand>, look_key: Option<&str
         ("M", "SOUND ON / OFF"),
         ("N", "NEW MAZE - RANDOM MODE"),
     ];
-    if let Some(k) = look_key {
+    if let Some((k, _)) = look.filter(|_| !cfg!(target_os = "android")) {
         kb.push((k, "SWITCH NEW / CLASSIC LOOK"));
     }
     let touch = [("SWIPE", "MOVE NUBBY"), ("ON-SCREEN BUTTONS", "SHIELD, SOUND, PAUSE, TRAP")];
-    let pad_lines = [
+    let mut pad_lines = vec![
         ("D-PAD / LEFT STICK", "MOVE NUBBY"),
         ("A / CROSS - X, Y TOO", "SELECT, DROP A TRAP"),
         ("LB RB / L1 R1", "SWITCH ON A SHIELD"),
@@ -238,6 +239,10 @@ fn controls_page(v: &View, pad: Option<crate::pad::Brand>, look_key: Option<&str
         ("B / CIRCLE", "BACK"),
         ("VIEW / SHARE", "NEW MAZE - RANDOM MODE"),
     ];
+    let click = look.map(|(_, s)| format!("CLICK {}", s.words()));
+    if let Some(c) = &click {
+        pad_lines.push((c, "SWITCH NEW / CLASSIC LOOK"));
+    }
     let next = control_block(v, 7.0, "KEYBOARD", SKY, &kb, false);
     let next = control_block(v, next + 0.5, "TOUCH AND MOUSE", PINK, &touch, false);
     control_block(v, next + 0.5, "XBOX OR PLAYSTATION CONTROLLER", MINT, &pad_lines, pad.is_some());

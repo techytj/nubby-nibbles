@@ -243,8 +243,9 @@ applies to the next new game), MUSIC and EFFECTS volume (0 to 100% in quarters),
 FPS, UPDATES, LOOK, LOOK KEY and BACK. Everything except the lives is remembered.
 LOOK KEY (L to begin with) switches between the new look and Classic during a game, paused or not;
 the game carries on where it was. Choose it, then press the key to use: letters, digits, F1 to F12,
-Tab or Backspace. Keys the game already uses are refused, and Esc cancels. It isn't there on
-Android TV (no keyboard) or on a machine that only gets Classic.
+Tab or Backspace. Keys the game already uses are refused, and Esc cancels. On a controller it's a
+click of the right stick; click the left one instead while choosing to change it. It isn't there on
+a machine that only gets Classic.
 
 ## In-play button bar
 The bottom row has three zones that never overlap: the spare lives on the left (up to three

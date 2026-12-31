@@ -26,6 +26,9 @@ pub struct PadState {
     pub select: bool,
     /// LB / RB on Xbox, L1 / R1 on PlayStation (either)
     pub bumper: bool,
+    /// the left / right stick clicked in (L3 / R3)
+    pub l3: bool,
+    pub r3: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -108,6 +111,8 @@ pub fn pressed(now: &PadState, prev: &PadState) -> PadState {
         start: now.start && !prev.start,
         select: now.select && !prev.select,
         bumper: now.bumper && !prev.bumper,
+        l3: now.l3 && !prev.l3,
+        r3: now.r3 && !prev.r3,
     }
 }
 
@@ -133,6 +138,8 @@ mod linux {
     const BTN_TL: u16 = 0x136;
     const BTN_TR: u16 = 0x137;
     const BTN_START: u16 = 0x13b;
+    const BTN_THUMBL: u16 = 0x13d;
+    const BTN_THUMBR: u16 = 0x13e;
     const BTN_DPAD_UP: u16 = 0x220;
     const BTN_DPAD_DOWN: u16 = 0x221;
     const BTN_DPAD_LEFT: u16 = 0x222;
@@ -212,6 +219,8 @@ mod linux {
                     BTN_SELECT => self.keys.select = down,
                     BTN_TL | BTN_TR => self.keys.bumper = down,
                     BTN_START => self.keys.start = down,
+                    BTN_THUMBL => self.keys.l3 = down,
+                    BTN_THUMBR => self.keys.r3 = down,
                     BTN_DPAD_UP => self.dpad.0 = down,
                     BTN_DPAD_DOWN => self.dpad.1 = down,
                     BTN_DPAD_LEFT => self.dpad.2 = down,
@@ -251,6 +260,18 @@ mod linux {
         let bits = usize::BITS as usize;
         let b = BTN_SOUTH as usize;
         words.get(b / bits).and_then(|w| u64::from_str_radix(w, 16).ok()).map_or(false, |w| w >> (b % bits) & 1 == 1)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn stick_clicks_are_read() {
+        let file = File::open("/dev/null").unwrap();
+        let mut d = Dev { event: String::new(), file, name: String::new(), ranges: [(-1, 1); 4], axes: [0.0; 4], keys: PadState::default(), hat: (0, 0), dpad: (false, false, false, false) };
+        d.apply(EV_KEY, 0x13e, 1);
+        assert_eq!(d.state(), PadState { r3: true, ..PadState::default() });
+        d.apply(EV_KEY, 0x13e, 0);
+        d.apply(EV_KEY, 0x13d, 1);
+        assert_eq!(d.state(), PadState { l3: true, ..PadState::default() });
     }
 
     pub struct Backend {
@@ -308,6 +329,8 @@ mod linux {
                 s.start |= t.start;
                 s.select |= t.select;
                 s.bumper |= t.bumper;
+                s.l3 |= t.l3;
+                s.r3 |= t.r3;
             }
             (s, self.devs.first().map(|d| d.name.clone()))
         }
@@ -357,6 +380,8 @@ mod win {
                 s.start |= pad.is_pressed(Button::Start);
                 s.select |= pad.is_pressed(Button::Select);
                 s.bumper |= pad.is_pressed(Button::LeftTrigger) || pad.is_pressed(Button::RightTrigger);
+                s.l3 |= pad.is_pressed(Button::LeftThumb);
+                s.r3 |= pad.is_pressed(Button::RightThumb);
             }
             (s, name)
         }
@@ -428,6 +453,8 @@ mod tv {
                 start: p.start,
                 select: p.back,
                 bumper: p.lb || p.rb || p.lt || p.rt,
+                l3: p.l3,
+                r3: p.r3,
             };
             (s, Some("SHIELD CONTROLLER".into()))
         }

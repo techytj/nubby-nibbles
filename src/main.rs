@@ -161,6 +161,8 @@ struct Input {
     look: bool,
     /// the key just pressed, while Settings waits for a new LOOK KEY
     key: Option<KeyCode>,
+    /// a controller stick was clicked in
+    stick: Option<lookkey::Stick>,
 }
 
 struct SelfTest {
@@ -198,6 +200,7 @@ struct App {
     look_picked: Option<bool>,
     /// the key that switches looks during a game, and whether Settings is waiting for a new one
     look_key: KeyCode,
+    look_stick: lookkey::Stick,
     key_wait: bool,
     /// a key the game already uses was pressed while waiting
     key_taken: bool,
@@ -288,9 +291,9 @@ fn load_classic() -> Option<bool> {
     t.lines().find_map(|l| l.trim().strip_prefix("look=").map(|v| v == "classic"))
 }
 
-/// The key that switches looks during a game (settings.txt: look_key=L).
-fn load_look_key() -> KeyCode {
-    hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).map_or(lookkey::DEFAULT, |t| lookkey::saved(&t))
+/// The key and stick click that switch looks during a game (settings.txt: look_key=L, look_stick=R3).
+fn load_look_key() -> (KeyCode, lookkey::Stick) {
+    hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).map_or((lookkey::DEFAULT, lookkey::Stick::Right), |t| (lookkey::saved(&t), lookkey::Stick::saved(&t)))
 }
 
 /// A small number from settings.txt (music=3), if it's there and no more than `most`.
@@ -352,7 +355,7 @@ fn load_hi() -> [u32; scores::COUNT] {
 /// Fold controller buttons into the frame's input (OR-ed with keyboard and touch).
 /// A / Cross confirms (and drops a trap in play), B / Circle goes back,
 /// Start / Menu / Options pauses, X Y / Square Triangle also drop a trap,
-/// View / Share asks for a new maze in Random mode.
+/// View / Share asks for a new maze in Random mode, a stick click can switch looks.
 fn apply_pad(inp: &mut Input, screen: Screen, paused: bool, now: &pad::PadState, prev: &pad::PadState) {
     let p = pad::pressed(now, prev);
     let playing = screen == Screen::Play && !paused;
@@ -368,6 +371,7 @@ fn apply_pad(inp: &mut Input, screen: Screen, paused: bool, now: &pad::PadState,
     inp.arrows[1] |= p.down;
     inp.arrows[2] |= p.left;
     inp.arrows[3] |= p.right;
+    inp.stick = if p.l3 { Some(lookkey::Stick::Left) } else if p.r3 { Some(lookkey::Stick::Right) } else { None };
     inp.start |= p.south || (screen != Screen::Play && p.start);
     if screen == Screen::Entry {
         inp.backspace |= p.east;
@@ -711,7 +715,7 @@ impl App {
         if inp.mute {
             self.audio.toggle_mute();
         }
-        if inp.look && self.screen == Screen::Play && self.has_look_key() {
+        if (inp.look || inp.stick == Some(self.look_stick)) && self.screen == Screen::Play && self.has_look() {
             self.switch_look();
         }
         if let Some(t) = inp.tap {
@@ -1109,7 +1113,7 @@ impl App {
             Screen::Intro => menus::draw_intro(&v, self.intro_t),
             Screen::Help => {
                 let t = self.title_t;
-                let key = self.has_look_key().then(|| self.look_key_name());
+                let key = self.has_look().then(|| (self.look_key_name(), self.look_stick));
                 self.help_buttons = menus::draw_help(&v, self.help_tab, t, self.pad.brand(), key);
             }
             Screen::Awards => {
@@ -1195,15 +1199,14 @@ impl App {
         self.pace.step != 2
     }
 
-    /// The LOOK KEY needs a keyboard, so TV boxes don't get one.
-    fn has_look_key(&self) -> bool {
-        self.has_look() && !cfg!(target_os = "android")
-    }
-
     /// New look to Classic or back, straight away, and remember it.
     fn switch_look(&mut self) {
         let was = hud::on();
         gfx::set_classic(was);
+        // (a box that needs the lightest graphics gets those)
+        if self.pace.step == 1 && gfx::engine().is_some_and(|e| e.quality != gfx::Quality::Lite) {
+            self.set_graphics();
+        }
         self.look_picked = Some(!hud::on());
         self.save_settings();
         self.audio.fx(if hud::on() == was { Fx::Back } else { Fx::Ok });
@@ -1489,7 +1492,7 @@ impl App {
             };
             // (only once it's decided; a PC with a good chip is never asked)
             let newlook = if self.gpu.is_empty() || !(self.pace.step == 2 || cfg!(target_os = "android") && self.pace.settled()) { String::new() } else { format!("newlook={} {}\n", if self.pace.step == 2 { "no" } else { "yes" }, self.gpu) };
-            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\nlook_key={}\n{newlook}{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step, self.look_key_name()));
+            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\nlook_key={}\nlook_stick={}\n{newlook}{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step, self.look_key_name(), self.look_stick.name()));
         }
     }
 
@@ -1544,6 +1547,13 @@ impl App {
     fn update_settings(&mut self, inp: &Input) {
         if self.upd_open {
             self.update_card_input(inp);
+            return;
+        }
+        if let Some(s) = inp.stick.filter(|_| self.key_wait) {
+            self.look_stick = s;
+            self.key_wait = false;
+            self.save_settings();
+            self.audio.fx(Fx::Ok);
             return;
         }
         if self.key_wait {
@@ -1905,8 +1915,16 @@ impl App {
         let pct = |n: u8| if n == 0 { "OFF".to_string() } else { format!("{}%", n as u32 * 25) };
         let (music, effects) = (format!("MUSIC: {}", pct(self.audio.music)), format!("EFFECTS: {}", pct(self.audio.effects)));
         let pink = Color::new(1.0, 0.5, 0.75, 1.0);
-        let keyed = self.has_look_key();
-        let look_key = if self.key_wait { "PRESS A KEY".to_string() } else { format!("LOOK KEY: {}", self.look_key_name()) };
+        // a TV box shows the controller button; a PC the key, and the button once a controller is there
+        let tv = cfg!(target_os = "android");
+        let (key, stick) = (self.look_key_name(), self.look_stick);
+        let look_key = match (self.key_wait, tv) {
+            (true, true) => "CLICK A STICK".to_string(),
+            (true, false) => "PRESS A KEY".to_string(),
+            (_, true) => format!("LOOK KEY: {}", stick.label(self.pad.brand())),
+            _ if self.pad.name.is_some() => format!("LOOK KEY: {key} / {}", stick.label(self.pad.brand())),
+            _ => format!("LOOK KEY: {key}"),
+        };
         // (label, id, edge colour, x and width in tiles, row)
         let rows = [
             (music.as_str(), 7usize, gold, 3.0, 10.6, 12.4),
@@ -1914,13 +1932,13 @@ impl App {
             (snd, 1, mint, 3.0, 22.0, 15.4),
             (fps, 4, blue, 3.0, 10.6, 19.2),
             (upd, 5, if self.updater.newer.is_some() { mint } else { blue }, 14.4, 10.6, 19.2),
-            (if hud::on() { "LOOK: NEW" } else { "LOOK: CLASSIC" }, 6, pink, 3.0, if keyed { 10.6 } else { 22.0 }, 22.2),
+            (if hud::on() { "LOOK: NEW" } else { "LOOK: CLASSIC" }, 6, pink, 3.0, 10.6, 22.2),
             (look_key.as_str(), 2, pink, 14.4, 10.6, 22.2),
             ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 9.0, 10.0, 25.4),
         ];
         for (label, id, edge, x, w, row) in rows {
             // (a box that can't run the new look isn't offered it)
-            if id == 6 && !self.has_look() || id == 2 && !keyed {
+            if (id == 6 || id == 2) && !self.has_look() {
                 continue;
             }
             let top = v.row(x, row);
@@ -1930,9 +1948,12 @@ impl App {
         }
         let c = v.row(14.0, 18.2);
         let note = match (self.key_wait, self.key_taken) {
-            (true, true) => "THE GAME ALREADY USES THAT KEY  -  TRY ANOTHER".to_string(),
-            (true, false) => "PRESS THE KEY YOU WANT  -  ESC TO CANCEL".to_string(),
-            _ if self.set_sel == 2 => format!("PRESS {} DURING A GAME TO SWITCH THE LOOK", self.look_key_name()),
+            (true, true) => "THE GAME ALREADY USES THAT KEY - TRY ANOTHER".to_string(),
+            (true, false) if tv => "CLICK THE LEFT OR RIGHT STICK - B TO CANCEL".to_string(),
+            (true, false) => "PRESS A KEY OR CLICK A STICK - ESC TO CANCEL".to_string(),
+            _ if self.set_sel == 2 && tv => format!("CLICK THE {} IN A GAME TO SWITCH THE LOOK", stick.words()),
+            _ if self.set_sel == 2 && self.pad.name.is_some() => format!("IN A GAME: PRESS {key}, OR CLICK THE {}", stick.words()),
+            _ if self.set_sel == 2 => format!("PRESS {key} DURING A GAME TO SWITCH THE LOOK"),
             _ => format!("VERSION {}", update::CURRENT),
         };
         font::centered(&note, c.x, c.y, px * 0.6, if self.key_wait { WHITE } else { dim }, 0.0);
@@ -2660,6 +2681,11 @@ fn settings_check(app: &mut App) -> (&'static str, bool, String) {
     app.update(enter, 1.0 / 60.0);
     app.update(Input { pause: true, ..press(KeyCode::Escape) }, 1.0 / 60.0);
     let cancelled = !app.key_wait && app.look_key == KeyCode::F6 && app.screen == Screen::Settings;
+    // a stick click is picked the same way
+    let click = |s| Input { stick: Some(s), ..Input::default() };
+    app.update(enter, 1.0 / 60.0);
+    app.update(click(lookkey::Stick::Left), 1.0 / 60.0);
+    let stick_bound = !app.key_wait && app.look_stick == lookkey::Stick::Left && app.look_key == KeyCode::F6;
     // in a game it changes the look there and back, and nothing else; elsewhere it does nothing
     let look = Input { look: true, ..Input::default() };
     app.update(look, 1.0 / 60.0);
@@ -2673,6 +2699,12 @@ fn settings_check(app: &mut App) -> (&'static str, bool, String) {
     let calm = app.curtain == 0.0;
     app.update(look, 0.0);
     app.draw();
+    app.update(click(lookkey::Stick::Right), 0.0);
+    let other_stick = hud::on() == kept.2;
+    app.update(click(lookkey::Stick::Left), 0.0);
+    let clicked = other_stick && hud::on() != kept.2;
+    app.update(click(lookkey::Stick::Left), 0.0);
+    app.look_stick = lookkey::Stick::Right;
     let switched = only_play && there && calm && hud::on() == kept.2 && app.screen == Screen::Play && !app.paused && before == (app.game.score, app.game.lives, app.game.level);
     app.game = saved_game;
     app.audio.muted = muted;
@@ -2683,12 +2715,12 @@ fn settings_check(app: &mut App) -> (&'static str, bool, String) {
     let back = app.screen == Screen::Title;
     app.screen = saved.0;
     app.menu = saved.1;
-    let ok = settings && lives_ok && volume && refused && bound && cancelled && switched && back;
+    let ok = settings && lives_ok && volume && refused && bound && cancelled && stick_bound && switched && clicked && back;
     (
         "settings",
         ok,
         format!(
-            "title SETTINGS opens {settings}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {lives_ok}; MUSIC steps 75, 50, 25, OFF, 100% {volume}; LOOK KEY refuses a key in use {refused}, takes a free one {bound}, Esc cancels {cancelled}; the key switches the look during a game and back {switched}; Esc goes back to the title {back}"
+            "title SETTINGS opens {settings}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {lives_ok}; MUSIC steps 75, 50, 25, OFF, 100% {volume}; LOOK KEY refuses a key in use {refused}, takes a free one {bound}, Esc cancels {cancelled}; the key switches the look during a game and back {switched}; a stick click can be picked {stick_bound} and does the same {clicked}; Esc goes back to the title {back}"
         ),
     )
 }
@@ -2719,6 +2751,10 @@ fn controller_check() -> (&'static str, bool, String) {
     let p_sel = run(Screen::Play, false, sel, none);
     let p_lb = run(Screen::Play, false, PadState { bumper: true, ..none }, none);
     let t_lb = run(Screen::Title, false, PadState { bumper: true, ..none }, none);
+    let r = PadState { r3: true, ..none };
+    let l3 = run(Screen::Settings, false, PadState { l3: true, ..none }, none).stick;
+    let r3 = run(Screen::Play, false, r, none).stick;
+    let r3_held = run(Screen::Play, false, r, r).stick;
     let held = run(Screen::Play, false, left, left);
     let fresh = run(Screen::Title, false, PadState { down: true, ..none }, none);
     let repeat = run(Screen::Title, false, a, a);
@@ -2737,6 +2773,7 @@ fn controller_check() -> (&'static str, bool, String) {
         ("B goes back in settings", set_b.pause),
         ("B deletes a letter in initials", e_b.backspace && !e_b.pause),
         ("View/Share new maze", p_sel.new_maze),
+        ("stick clicks are seen once, in play and in menus", l3 == Some(lookkey::Stick::Left) && r3 == Some(lookkey::Stick::Right) && r3_held.is_none()),
         ("held d-pad steers", held.dir == Some(Dir::Left) && !held.arrows[2]),
         ("d-pad press moves menus", fresh.menu_down && fresh.dir == Some(Dir::Down)),
         ("held A does not repeat", !repeat.start),
@@ -3188,7 +3225,8 @@ async fn game_main() {
         pause_buttons: Vec::new(),
         audio,
         look_picked: load_classic(),
-        look_key: if check_mode { lookkey::DEFAULT } else { load_look_key() },
+        look_key: if check_mode { lookkey::DEFAULT } else { load_look_key().0 },
+        look_stick: if check_mode { lookkey::Stick::Right } else { load_look_key().1 },
         key_wait: false,
         key_taken: false,
         loaded_look: false,
@@ -3548,7 +3586,8 @@ async fn game_main() {
     let mut tour = tour::ON.then(tour::Tour::new);
     loop {
         // (loading the other look can take a moment; Nubby doesn't lose that time)
-        let real_dt = if std::mem::take(&mut app.loaded_look) { 0.0 } else { get_frame_time().clamp(0.0, 0.1) };
+        let loaded = std::mem::take(&mut app.loaded_look);
+        let real_dt = if loaded { 0.0 } else { get_frame_time().clamp(0.0, 0.1) };
         meter.tick(get_frame_time());
         // --slow lite|all (test): the new look, or all but its lightest, takes too long to draw
         if let Some(how) = &slow {
@@ -3560,7 +3599,7 @@ async fn game_main() {
             app.set_graphics();
             perf::log(&format!("pace: now {}", if hud::on() { gfx::engine().map_or("", |e| e.quality.name()) } else { "classic" }));
         }
-        let steady = hud::on() && app.restyle == Restyle::No && app.curtain == 0.0 && !app.paused && matches!(app.screen, Screen::Play);
+        let steady = !loaded && hud::on() && app.restyle == Restyle::No && app.curtain == 0.0 && !app.paused && matches!(app.screen, Screen::Play);
         render::LEAN.store(app.pace.step == 2, std::sync::atomic::Ordering::Relaxed);
         let watched = app.pace.watching();
         if app.pace.frame(get_frame_time(), steady) != pace::Verdict::Fine {

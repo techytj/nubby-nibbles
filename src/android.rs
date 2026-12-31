@@ -19,6 +19,9 @@ pub struct Pressed {
     pub rt: bool,
     pub lt: bool,
     pub back: bool,
+    /// the sticks clicked in
+    pub l3: bool,
+    pub r3: bool,
     /// d-pad taps: x right +1, y up +1
     pub dpad: (i32, i32),
 }
@@ -86,6 +89,8 @@ const BUTTON_L1: i32 = 102;
 const BUTTON_R1: i32 = 103;
 const BUTTON_L2: i32 = 104;
 const BUTTON_R2: i32 = 105;
+const BUTTON_THUMBL: i32 = 106;
+const BUTTON_THUMBR: i32 = 107;
 const BUTTON_START: i32 = 108;
 const BUTTON_SELECT: i32 = 109;
 const MEDIA_PLAY_PAUSE: i32 = 85;
@@ -128,6 +133,8 @@ pub extern "C" fn Java_rust_nubbynibbles_ShieldPad_key(_env: *mut std::ffi::c_vo
                 s.fire_held |= 1;
             }
             BUTTON_B => p.b = true,
+            BUTTON_THUMBL => p.l3 = true,
+            BUTTON_THUMBR => p.r3 = true,
             BUTTON_X => {
                 p.x = true;
                 s.fire_held |= 2;

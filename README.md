@@ -23,8 +23,8 @@ belts on the way from white to black.
 - **A rock soundtrack** with a song for every world, and volume controls for
   music and effects.
 - **Two looks**: the new 3D one, or Classic, the flat neon look from before 2.0.
-  Switch in Settings → Look, or press **L** during a game (pick your own key in
-  Settings → Look key).
+  Switch in Settings → Look, or press **L** or click the right stick during a
+  game (pick your own in Settings → Look key).
 - **24 achievements** and a top-10 leaderboard for each mode.
 - **Pick your lives** in Settings: start with 3 (the default), 5 or 7, and earn
   a free life every 10,000 points.
@@ -108,7 +108,7 @@ APK; its signing key stays outside the repo in `../nubby-android-signing`.
 | Switch on a shield | E or Shift | LB or RB / L1 or R1 |
 | New maze (Random mode) | N | View / Share |
 | Sound on or off | M | — (use Settings) |
-| Switch new / Classic look | L (change it in Settings) | — (use Settings) |
+| Switch new / Classic look | L (change it in Settings) | Click the right stick: RS / R3 (change it in Settings) |
 
 On a touch screen, swipe to steer and tap the on-screen buttons.
 
