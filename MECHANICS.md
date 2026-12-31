@@ -237,12 +237,14 @@ BACK, Esc or B returns to the title.
 - Achievements already unlocked under the older, easier goals stay unlocked.
 (design from the person's request; goals estimated)
 
-## Settings and sound test
+## Settings
 SETTINGS has STARTING LIVES (three cards, 3, 5 or 7; 3 every time the game opens and the choice
 applies to the next new game), MUSIC and EFFECTS volume (0 to 100% in quarters), SOUND ON/OFF,
-SOUND TEST, FPS, UPDATES, LOOK and BACK. Everything except the lives is remembered.
-SOUND TEST plays all 13 songs and 28 of the effects. Tap one, or use the arrows and Enter; a
-playing song stops when it is chosen again. BACK or Esc returns to Settings.
+FPS, UPDATES, LOOK, LOOK KEY and BACK. Everything except the lives is remembered.
+LOOK KEY (L to begin with) switches between the new look and Classic during a game, paused or not;
+the game carries on where it was. Choose it, then press the key to use: letters, digits, F1 to F12,
+Tab or Backspace. Keys the game already uses are refused, and Esc cancels. It isn't there on
+Android TV (no keyboard) or on a machine that only gets Classic.
 
 ## In-play button bar
 The bottom row has three zones that never overlap: the spare lives on the left (up to three

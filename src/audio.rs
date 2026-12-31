@@ -358,10 +358,6 @@ impl Audio {
         }
     }
 
-    pub fn secs(&self, f: Fx) -> f32 {
-        self.fx[f as usize].as_ref().map_or(0.5, |s| s.1)
-    }
-
     /// Dots in a row ripple up and down a little tune.
     pub fn chomp(&mut self) {
         const WAVE: [Fx; 6] = [Fx::Chomp1, Fx::Chomp2, Fx::Chomp3, Fx::Chomp4, Fx::Chomp3, Fx::Chomp2];

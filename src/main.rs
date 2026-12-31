@@ -15,7 +15,7 @@ mod font_classic;
 mod game;
 mod gfx;
 mod hud;
-mod jukebox;
+mod lookkey;
 mod levels;
 mod maze;
 mod menus;
@@ -112,9 +112,7 @@ enum Screen {
     Entry,
     /// the two top-10 leaderboards
     Scores,
-    /// sound test: hear every sound in the game
-    Sounds,
-    /// settings: starting lives, sound on/off, sound test
+    /// settings: starting lives, sound, the look, updates
     Settings,
     /// the story finale and YOU BEAT THE GAME card after the final boss
     Ending,
@@ -159,6 +157,10 @@ struct Input {
     letter: Option<char>,
     backspace: bool,
     new_maze: bool,
+    /// switch between the new look and Classic
+    look: bool,
+    /// the key just pressed, while Settings waits for a new LOOK KEY
+    key: Option<KeyCode>,
 }
 
 struct SelfTest {
@@ -194,6 +196,13 @@ struct App {
     audio: Audio,
     /// the look picked in Settings: Some(true) is Classic; None if never picked
     look_picked: Option<bool>,
+    /// the key that switches looks during a game, and whether Settings is waiting for a new one
+    look_key: KeyCode,
+    key_wait: bool,
+    /// a key the game already uses was pressed while waiting
+    key_taken: bool,
+    /// the last frame was spent loading graphics: the game doesn't move for it
+    loaded_look: bool,
     /// 1 is shut, 0 is open: covers the change from one screen or level to the next
     curtain: f32,
     curtain_for: (Screen, u32),
@@ -219,11 +228,6 @@ struct App {
     /// the newest leaderboard place, highlighted on the scores screen
     scores_hl: Option<(usize, usize)>,
     scores_t: f32,
-    /// sound test: highlighted cue, the cue playing and how long it has played
-    sound_sel: usize,
-    sound_now: Option<usize>,
-    sound_t: f32,
-    sound_buttons: Vec<(Rect, usize)>,
     /// settings: highlighted row and the tap targets
     set_sel: usize,
     /// starting lives choice (index into LIVES_CHOICES; 3 lives on every launch)
@@ -282,6 +286,11 @@ fn load_show_fps() -> bool {
 fn load_classic() -> Option<bool> {
     let t = hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok())?;
     t.lines().find_map(|l| l.trim().strip_prefix("look=").map(|v| v == "classic"))
+}
+
+/// The key that switches looks during a game (settings.txt: look_key=L).
+fn load_look_key() -> KeyCode {
+    hiscore_path().and_then(|p| std::fs::read_to_string(p.with_file_name("settings.txt")).ok()).map_or(lookkey::DEFAULT, |t| lookkey::saved(&t))
 }
 
 /// A small number from settings.txt (music=3), if it's there and no more than `most`.
@@ -422,13 +431,18 @@ impl App {
         inp.start = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::KpEnter);
         inp.pause = is_key_pressed(KeyCode::P) || is_key_pressed(KeyCode::Escape);
         // M and N are letters while typing initials
-        inp.mute = is_key_pressed(KeyCode::M) && self.screen != Screen::Entry;
+        inp.mute = is_key_pressed(KeyCode::M) && self.screen != Screen::Entry && !self.key_wait;
         inp.deploy = is_key_pressed(KeyCode::Space);
         inp.shield = self.screen == Screen::Play
             && (is_key_pressed(KeyCode::E) || is_key_pressed(KeyCode::LeftShift) || is_key_pressed(KeyCode::RightShift));
         inp.arrows = [KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right].map(is_key_pressed);
         inp.backspace = is_key_pressed(KeyCode::Backspace);
         inp.new_maze = is_key_pressed(KeyCode::N) && self.screen == Screen::Play;
+        inp.look = self.screen == Screen::Play && is_key_pressed(self.look_key) && !lookkey::chord();
+        if self.key_wait {
+            let down = get_keys_pressed();
+            inp.key = down.iter().copied().find(|&k| lookkey::name(k).is_some()).or(down.iter().next().copied());
+        }
         while let Some(c) = get_char_pressed() {
             if c.is_ascii_alphabetic() {
                 inp.letter = Some(c.to_ascii_uppercase());
@@ -656,11 +670,6 @@ impl App {
     fn scene(&self) -> Scene {
         let g = &self.game;
         match self.screen {
-            Screen::Sounds => match self.sound_now.map(|i| jukebox::CUES[i].kind) {
-                Some(jukebox::Kind::Song(s)) => Scene::song(s, 1.0),
-                Some(jukebox::Kind::Eyes) => Scene { eyes: true, ..Scene::QUIET },
-                _ => Scene::QUIET,
-            },
             // the story ballad, then the victory song on the end card
             Screen::Ending => Scene::song(if self.ending_t < story::FINALE_CARD { Song::Story } else { Song::Ending }, 1.0),
             Screen::Scores | Screen::Entry | Screen::Awards => Scene::song(Song::Scores, 0.9),
@@ -701,6 +710,9 @@ impl App {
     fn update_inner(&mut self, inp: Input, dt: f32) {
         if inp.mute {
             self.audio.toggle_mute();
+        }
+        if inp.look && self.screen == Screen::Play && self.has_look_key() {
+            self.switch_look();
         }
         if let Some(t) = inp.tap {
             if self.mute_btn.contains(t) {
@@ -1023,7 +1035,6 @@ impl App {
                 }
             }
             Screen::Entry => self.update_entry(&inp),
-            Screen::Sounds => self.update_sounds(&inp, dt),
             Screen::Settings => self.update_settings(&inp),
             Screen::Worlds => self.update_worlds(&inp, dt),
             Screen::Scores => {
@@ -1098,7 +1109,8 @@ impl App {
             Screen::Intro => menus::draw_intro(&v, self.intro_t),
             Screen::Help => {
                 let t = self.title_t;
-                self.help_buttons = menus::draw_help(&v, self.help_tab, t, self.pad.brand());
+                let key = self.has_look_key().then(|| self.look_key_name());
+                self.help_buttons = menus::draw_help(&v, self.help_tab, t, self.pad.brand(), key);
             }
             Screen::Awards => {
                 self.awards_buttons = achievements::draw_screen(&v, &self.ach, self.awards_tab, self.title_t);
@@ -1111,7 +1123,6 @@ impl App {
             }
             Screen::Entry => self.draw_entry(&v),
             Screen::Scores => self.draw_scores(&v),
-            Screen::Sounds => self.draw_sounds(&v),
             Screen::Settings => self.draw_settings(&v),
             Screen::Worlds => self.world_btns = worlds::draw(&v, self.reached, self.world_sel, self.world_t),
             Screen::Ending => {
@@ -1179,6 +1190,29 @@ impl App {
         }
     }
 
+    /// The new look can be switched on and off here (a box too slow for it isn't offered it).
+    fn has_look(&self) -> bool {
+        self.pace.step != 2
+    }
+
+    /// The LOOK KEY needs a keyboard, so TV boxes don't get one.
+    fn has_look_key(&self) -> bool {
+        self.has_look() && !cfg!(target_os = "android")
+    }
+
+    /// New look to Classic or back, straight away, and remember it.
+    fn switch_look(&mut self) {
+        let was = hud::on();
+        gfx::set_classic(was);
+        self.look_picked = Some(!hud::on());
+        self.save_settings();
+        self.audio.fx(if hud::on() == was { Fx::Back } else { Fx::Ok });
+        // no curtain: this is still the same screen
+        self.curtain_for = self.curtain_at();
+        self.curtain = 0.0;
+        self.loaded_look = true;
+    }
+
     /// Put on the graphics this box can run (see pace.rs).
     fn set_graphics(&self) {
         match self.pace.step {
@@ -1189,18 +1223,24 @@ impl App {
         }
     }
 
+    /// The screen and part of the game being shown; the curtain runs when this changes.
+    fn curtain_at(&self) -> (Screen, u32) {
+        let part = match (self.screen, self.game.phase) {
+            (Screen::Play, Phase::Intermission(a)) => 1000 + a as u32,
+            (Screen::Play, _) => self.game.level,
+            _ => 0,
+        };
+        (self.screen, part)
+    }
+
     /// The join between one screen (or level) and the next: dark for a moment, then a band
     /// of light sweeps across and opens it up.
     fn draw_curtain(&mut self) {
         let g = &self.game;
-        let part = match (self.screen, g.phase) {
-            (Screen::Play, Phase::Intermission(a)) => 1000 + a as u32,
-            (Screen::Play, _) => g.level,
-            _ => 0,
-        };
+        let at = self.curtain_at();
         let whole = matches!(self.screen, Screen::Play | Screen::Ending) || matches!(self.curtain_for.0, Screen::Play | Screen::Ending);
-        if self.curtain_for != (self.screen, part) {
-            self.curtain_for = (self.screen, part);
+        if self.curtain_for != at {
+            self.curtain_for = at;
             self.curtain = 1.0;
             if self.restyle == Restyle::Waiting {
                 self.restyle = Restyle::Now;
@@ -1431,6 +1471,10 @@ impl App {
         render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
     }
 
+    fn look_key_name(&self) -> &'static str {
+        lookkey::name(self.look_key).unwrap_or("L")
+    }
+
     fn save_settings(&self) {
         if NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
             return;
@@ -1445,7 +1489,7 @@ impl App {
             };
             // (only once it's decided; a PC with a good chip is never asked)
             let newlook = if self.gpu.is_empty() || !(self.pace.step == 2 || cfg!(target_os = "android") && self.pace.settled()) { String::new() } else { format!("newlook={} {}\n", if self.pace.step == 2 { "no" } else { "yes" }, self.gpu) };
-            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\n{newlook}{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step));
+            let _ = std::fs::write(p, format!("show_fps={}\nmusic={}\neffects={}\npace={}\nlook_key={}\n{newlook}{look}", self.show_fps as u8, self.audio.music, self.audio.effects, self.pace.step, self.look_key_name()));
         }
     }
 
@@ -1500,6 +1544,30 @@ impl App {
     fn update_settings(&mut self, inp: &Input) {
         if self.upd_open {
             self.update_card_input(inp);
+            return;
+        }
+        if self.key_wait {
+            match inp.key {
+                Some(k) if k != KeyCode::Escape => match lookkey::name(k) {
+                    Some(_) => {
+                        self.look_key = k;
+                        self.key_wait = false;
+                        self.save_settings();
+                        self.audio.fx(Fx::Ok);
+                    }
+                    None => {
+                        self.key_taken = true;
+                        self.audio.fx(Fx::Back);
+                    }
+                },
+                // Esc, a tap or a controller button leaves the key as it was
+                k => {
+                    if k.is_some() || inp.pause || inp.start || inp.tap.is_some() {
+                        self.key_wait = false;
+                        self.audio.fx(Fx::Back);
+                    }
+                }
+            }
             return;
         }
         // the highlight moves to the button that lies that way on screen (FPS and
@@ -1561,7 +1629,9 @@ impl App {
             }
             Some(2) => {
                 self.set_sel = 2;
-                self.open_sounds();
+                self.key_wait = true;
+                self.key_taken = false;
+                self.audio.fx(Fx::Ok);
             }
             // 100, 75, 50, 25%, off, and round again
             Some(i @ (7 | 8)) => {
@@ -1586,10 +1656,7 @@ impl App {
             }
             Some(6) => {
                 self.set_sel = 6;
-                gfx::set_classic(hud::on());
-                self.look_picked = Some(!hud::on());
-                self.save_settings();
-                self.audio.fx(Fx::Ok);
+                self.switch_look();
             }
             Some(5) => {
                 self.set_sel = 5;
@@ -1827,7 +1894,7 @@ impl App {
         let c = v.row(14.0, 10.5);
         font::centered("3 IS THE DEFAULT EVERY TIME THE GAME OPENS", c.x, c.y, px * 0.62, Color::new(0.7, 0.75, 0.9, 0.8), 0.0);
 
-        // how loud the band and the effects are, sound on/off, sound test, back
+        // how loud the band and the effects are, sound on/off, FPS, updates, the look and its key, back
         let snd = if self.audio.muted { "SOUND: OFF" } else { "SOUND: ON" };
         let fps = if self.show_fps { "FPS: ON" } else { "FPS: OFF" };
         let upd = match &self.updater.newer {
@@ -1837,20 +1904,23 @@ impl App {
         let blue = Color::new(0.55, 0.7, 1.0, 1.0);
         let pct = |n: u8| if n == 0 { "OFF".to_string() } else { format!("{}%", n as u32 * 25) };
         let (music, effects) = (format!("MUSIC: {}", pct(self.audio.music)), format!("EFFECTS: {}", pct(self.audio.effects)));
+        let pink = Color::new(1.0, 0.5, 0.75, 1.0);
+        let keyed = self.has_look_key();
+        let look_key = if self.key_wait { "PRESS A KEY".to_string() } else { format!("LOOK KEY: {}", self.look_key_name()) };
         // (label, id, edge colour, x and width in tiles, row)
         let rows = [
             (music.as_str(), 7usize, gold, 3.0, 10.6, 12.4),
             (effects.as_str(), 8, gold, 14.4, 10.6, 12.4),
-            (snd, 1, mint, 3.0, 10.6, 15.4),
-            ("SOUND TEST", 2, mint, 14.4, 10.6, 15.4),
+            (snd, 1, mint, 3.0, 22.0, 15.4),
             (fps, 4, blue, 3.0, 10.6, 19.2),
             (upd, 5, if self.updater.newer.is_some() { mint } else { blue }, 14.4, 10.6, 19.2),
-            (if hud::on() { "LOOK: NEW" } else { "LOOK: CLASSIC" }, 6, Color::new(1.0, 0.5, 0.75, 1.0), 3.0, 22.0, 22.2),
+            (if hud::on() { "LOOK: NEW" } else { "LOOK: CLASSIC" }, 6, pink, 3.0, if keyed { 10.6 } else { 22.0 }, 22.2),
+            (look_key.as_str(), 2, pink, 14.4, 10.6, 22.2),
             ("BACK", 3, Color::new(0.75, 0.8, 1.0, 1.0), 9.0, 10.0, 25.4),
         ];
         for (label, id, edge, x, w, row) in rows {
             // (a box that can't run the new look isn't offered it)
-            if id == 6 && self.pace.step == 2 {
+            if id == 6 && !self.has_look() || id == 2 && !keyed {
                 continue;
             }
             let top = v.row(x, row);
@@ -1859,201 +1929,17 @@ impl App {
             self.settings_buttons.push((r, id));
         }
         let c = v.row(14.0, 18.2);
-        font::centered(&format!("HEAR EVERY SOUND IN THE GAME  -  VERSION {}", update::CURRENT), c.x, c.y, px * 0.6, dim, 0.0);
+        let note = match (self.key_wait, self.key_taken) {
+            (true, true) => "THE GAME ALREADY USES THAT KEY  -  TRY ANOTHER".to_string(),
+            (true, false) => "PRESS THE KEY YOU WANT  -  ESC TO CANCEL".to_string(),
+            _ if self.set_sel == 2 => format!("PRESS {} DURING A GAME TO SWITCH THE LOOK", self.look_key_name()),
+            _ => format!("VERSION {}", update::CURRENT),
+        };
+        font::centered(&note, c.x, c.y, px * 0.6, if self.key_wait { WHITE } else { dim }, 0.0);
         let hp = v.row(14.0, 29.8);
         render::draw_hero(vec2(hp.x + (t * 1.3).sin() * ts * 6.0, hp.y), ts * 0.7, if (t * 1.3).cos() > 0.0 { Dir::Right } else { Dir::Left }, (t * 9.0).sin() * 0.5 + 0.5, 1.0, 0.0);
         if self.upd_open {
             self.draw_update_card(v);
-        }
-    }
-
-    fn open_sounds(&mut self) {
-        self.audio.hush();
-        self.audio.fx(Fx::Ok);
-        self.sound_now = None;
-        self.sound_t = 0.0;
-        self.screen = Screen::Sounds;
-    }
-
-    /// Play cue `i`; choosing the loop that is already playing stops it.
-    fn play_cue(&mut self, i: usize) {
-        let kind = jukebox::CUES[i].kind;
-        self.sound_sel = i;
-        if self.sound_now == Some(i) && kind.looped() {
-            self.stop_cue();
-            return;
-        }
-        self.audio.hush();
-        self.sound_now = Some(i);
-        self.sound_t = 0.0;
-        jukebox::play(&mut self.audio, kind);
-    }
-
-    fn stop_cue(&mut self) {
-        self.audio.hush();
-        self.sound_now = None;
-    }
-
-    fn update_sounds(&mut self, inp: &Input, dt: f32) {
-        // the highlight moves to the sound (or STOP / SOUND / BACK along the foot)
-        // that lies that way on screen
-        let step = (inp.arrows[3] as i32 - inp.arrows[2] as i32, inp.menu_up as i32 - inp.menu_down as i32);
-        if step != (0, 0) {
-            let rects: Vec<Rect> = self.sound_buttons.iter().map(|b| b.0).collect();
-            if let Some(at) = self.sound_buttons.iter().position(|b| b.1 == self.sound_sel) {
-                if let Some(k) = nav::pick(&rects, at, step) {
-                    self.sound_sel = self.sound_buttons[k].1;
-                    self.audio.fx(Fx::Move);
-                }
-            }
-        }
-        let mut pick = None;
-        let mut back = inp.pause;
-        let mut tapped = inp.tap.and_then(|t| self.sound_buttons.iter().find(|(r, _)| r.contains(t)).map(|(_, i)| *i));
-        if inp.start {
-            if self.sound_sel >= 100 {
-                tapped = Some(self.sound_sel);
-            } else {
-                pick = Some(self.sound_sel);
-            }
-        }
-        match tapped {
-            Some(100) => back = true,
-            Some(101) => self.stop_cue(),
-            Some(102) => {
-                self.stop_cue();
-                self.audio.toggle_mute();
-                self.audio.fx(Fx::Ok);
-            }
-            Some(i) => pick = Some(i),
-            None => {}
-        }
-        if back {
-            self.stop_cue();
-            self.audio.fx(Fx::Back);
-            self.screen = Screen::Settings;
-            self.set_sel = 2;
-            return;
-        }
-        if let Some(i) = pick {
-            self.play_cue(i);
-        }
-        if let Some(i) = self.sound_now {
-            let kind = jukebox::CUES[i].kind;
-            let before = self.sound_t;
-            self.sound_t += dt;
-            if kind == jukebox::Kind::Chomp {
-                // a run of alternating chomps, like eating a row of dots
-                let step = jukebox::CHOMP_STEP;
-                let (k0, k1) = ((before / step) as usize, (self.sound_t / step) as usize);
-                if k1 > k0 && k1 < jukebox::CHOMP_COUNT {
-                    self.audio.chomp();
-                }
-            }
-            if self.sound_t > kind.secs(&self.audio) + 0.2 {
-                self.sound_now = None;
-            }
-        }
-    }
-
-    fn draw_sounds(&mut self, v: &View) {
-        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.01, 0.01, 0.04, 0.6));
-        let ts = v.ts;
-        let px = ts / 7.5;
-        let t = get_time() as f32;
-        let pulse = 0.5 + 0.5 * (t * 4.0).sin();
-        let gold = Color::new(1.0, 0.82, 0.22, 1.0);
-        let mint = Color::new(0.45, 1.0, 0.82, 1.0);
-        let sky = Color::new(0.4, 0.75, 1.0, 1.0);
-        self.sound_buttons.clear();
-        let c = v.row(14.0, 0.7);
-        font::centered("SOUND TEST", c.x, c.y, px * 2.2, gold, 1.4);
-
-        // a small speaker-style icon: a play triangle, or dancing level bars while playing
-        let icon = |cx: f32, cy: f32, s: f32, playing: bool, looped: bool, col: Color| {
-            draw_circle(cx, cy, s, Color::new(col.r * 0.25, col.g * 0.25, col.b * 0.25, 0.9));
-            draw_circle_lines(cx, cy, s, s * 0.12, Color::new(col.r, col.g, col.b, 0.9));
-            if playing {
-                for b in 0..3 {
-                    let h = s * (0.35 + 0.5 * (0.5 + 0.5 * (t * (9.0 + b as f32 * 3.1) + b as f32 * 1.7).sin()));
-                    let x = cx - s * 0.45 + b as f32 * s * 0.32;
-                    draw_rectangle(x, cy + s * 0.45 - h, s * 0.22, h, col);
-                }
-            } else {
-                let _ = looped;
-                draw_triangle(vec2(cx - s * 0.3, cy - s * 0.45), vec2(cx - s * 0.3, cy + s * 0.45), vec2(cx + s * 0.5, cy), col);
-            }
-        };
-        let row_box = |r: Rect, edge: Color, sel: bool, playing: bool| {
-            let a = if playing { 0.95 } else if sel { 0.8 } else { 0.5 };
-            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(edge.r * 0.14, edge.g * 0.13, edge.b * 0.18, a));
-            if sel || playing {
-                for q in 0..3 {
-                    let g = q as f32 * ts * 0.1;
-                    draw_rectangle_lines(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g, ts * 0.08, Color::new(edge.r, edge.g, edge.b, (0.45 - q as f32 * 0.14) * (0.6 + 0.4 * pulse)));
-                }
-            }
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.07, Color::new(edge.r, edge.g, edge.b, if sel || playing { 1.0 } else { 0.4 }));
-        };
-
-        // the songs in two columns, then the effects in three
-        let cell = |k: usize| -> (f32, f32, f32, f32, usize) {
-            if k < jukebox::SONGS {
-                let half = jukebox::SONGS / 2;
-                (3.0 + (k / half) as f32 * 11.25, 4.4 + (k % half) as f32 * 1.62, 10.75, 1.42, half)
-            } else {
-                let k = k - jukebox::SONGS;
-                let rows = (jukebox::CUES.len() - jukebox::SONGS + 2) / 3;
-                (3.0 + (k / rows) as f32 * 7.5, 17.15 + (k % rows) as f32 * 1.24, 7.0, 1.10, rows)
-            }
-        };
-        let c = v.row(14.0, 3.2);
-        font::centered("MUSIC", c.x, c.y + ts * 0.12, px * 0.9, gold, 0.8);
-        let c = v.row(14.0, 15.95);
-        font::centered("SOUND EFFECTS", c.x, c.y, px * 1.05, sky, 0.8);
-        let orange = Color::new(1.0, 0.6, 0.3, 1.0);
-        for (i, cue) in jukebox::CUES.iter().enumerate() {
-            let music = i < jukebox::SONGS;
-            let (x, y, w, h, _) = cell(i);
-            let top = v.row(x, y);
-            let r = Rect::new(top.x, top.y, ts * w, ts * h);
-            let sel = self.sound_sel == i;
-            let playing = self.sound_now == Some(i);
-            let edge = if music { orange } else { sky };
-            row_box(r, edge, sel, playing);
-            let ir = ts * if music { 0.50 } else { 0.38 };
-            icon(r.x + ir * 1.5, r.y + r.h / 2.0, ir, playing, cue.kind.looped(), edge);
-            let np = (px * if music { 0.78 } else { 0.62 }).min((r.w - ir * 3.4) / font::text_w(cue.name, 1.0).max(1.0));
-            font::glow_text(cue.name, r.x + ir * 2.9, r.y + (r.h - np * 7.0) / 2.0, np, if sel || playing { WHITE } else { Color::new(0.88, 0.9, 1.0, 1.0) }, if playing { 1.0 } else { 0.0 });
-            if playing {
-                let f = if cue.kind.looped() { 0.5 + 0.5 * (t * 2.3).sin() } else { (self.sound_t / cue.kind.secs(&self.audio)).min(1.0) };
-                draw_rectangle(r.x + ts * 0.05, r.y + r.h - ts * 0.10, (r.w - ts * 0.1) * f, ts * 0.07, edge);
-            }
-            self.sound_buttons.push((r, i));
-        }
-
-        // status line
-        let c = v.row(14.0, 28.55);
-        if self.audio.muted {
-            let blink = (t * 2.0).floor() as i32 % 2 == 0;
-            if blink {
-                font::centered("SOUND IS OFF - PRESS M OR USE SETTINGS", c.x, c.y, px * 0.85, Color::new(1.0, 0.45, 0.45, 1.0), 0.6);
-            }
-        } else if let Some(i) = self.sound_now {
-            let msg = format!("NOW PLAYING  {}", jukebox::CUES[i].name);
-            font::centered(&msg, c.x, c.y, px * 0.95, mint, 0.9);
-        } else {
-            font::centered("TAP A SOUND OR USE ARROWS AND ENTER", c.x, c.y, px * 0.85, Color::new(0.75, 0.8, 1.0, 0.85), 0.0);
-        }
-
-        // stop, sound on/off and back
-        let sound_label = if self.audio.muted { "SOUND OFF" } else { "SOUND ON" };
-        for (k, (label, id, edge)) in [("STOP", 101usize, Color::new(1.0, 0.42, 0.42, 1.0)), (sound_label, 102, gold), ("BACK", 100, mint)].into_iter().enumerate() {
-            let top = v.row(3.0 + k as f32 * 7.5, 30.0);
-            let r = Rect::new(top.x, top.y, ts * 7.0, ts * 2.3);
-            let lp = px.min(r.w * 0.8 / font::text_w(label, 1.0).max(1.0)) / 1.2;
-            self.panel_button(r, label, edge, id == self.sound_sel, lp);
-            self.sound_buttons.push((r, id));
         }
     }
 
@@ -2706,9 +2592,8 @@ fn intro_help_check(app: &mut App) -> (&'static str, bool, String) {
     )
 }
 
-/// Sound test: reachable from the title, Enter plays the highlighted cue,
-/// choosing a loop starts it, choosing it again stops it, Esc goes back.
-fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
+/// Settings: the rows, the volume, and picking and using the LOOK KEY.
+fn settings_check(app: &mut App) -> (&'static str, bool, String) {
     let saved = (app.screen, app.menu);
     app.screen = Screen::Title;
     // down three times to HIGH SCORES, right to SETTINGS
@@ -2739,16 +2624,16 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     app.update(right, 1.0 / 60.0);
     let wrap3 = app.lives_opt == 0;
     // below the lives row the highlight goes where the arrow points: MUSIC and EFFECTS,
-    // SOUND ON and SOUND TEST, FPS and UPDATES share rows, then LOOK, with BACK under them
+    // then SOUND, then FPS and UPDATES, LOOK and LOOK KEY, with BACK under them
     let up = Input { menu_up: true, ..Input::default() };
     let left = Input { arrows: [false, false, true, false], ..Input::default() };
     let mut walk = Vec::new();
-    for i in [down, right, left, down, right, down, left, down, down, up, up, up, right] {
+    for i in [down, right, left, down, down, right, down, left, right, down, up, up, up] {
         app.draw();
         app.update(i, 1.0 / 60.0);
         walk.push(app.set_sel);
     }
-    let side_down = walk == vec![7, 8, 7, 1, 2, 5, 4, 6, 3, 6, 4, 1, 2] && app.lives_opt == 0;
+    let side_down = walk == vec![7, 8, 7, 1, 4, 5, 2, 6, 2, 3, 6, 4, 1] && app.lives_opt == 0;
     if !side_down {
         eprintln!("settings walk {walk:?}");
     }
@@ -2761,37 +2646,49 @@ fn sound_test_check(app: &mut App) -> (&'static str, bool, String) {
     }
     let volume = steps == vec![3, 2, 1, 0, 4] && app.audio.effects == 4;
     app.audio.muted = muted;
-    app.set_sel = 2;
     let lives_ok = default3 && five && seven && game7 && wrap3 && side_down;
+    // LOOK KEY: a key the game uses is refused, a free one is taken, Esc leaves it alone
+    let press = |k| Input { key: Some(k), ..Input::default() };
+    let kept = (app.look_key, app.look_picked, hud::on());
+    app.set_sel = 2;
     app.update(enter, 1.0 / 60.0);
-    let opened = app.screen == Screen::Sounds;
-    app.sound_sel = 0;
-    app.update(enter, 1.0 / 60.0);
-    let song = app.sound_now == Some(0) && app.scene().song == Some(Song::Title);
-    app.update(enter, 1.0 / 60.0);
-    let stopped = app.sound_now.is_none() && app.scene() == Scene::QUIET;
+    app.update(Input { pause: true, ..press(KeyCode::P) }, 1.0 / 60.0);
+    let refused = app.key_wait && app.key_taken && app.look_key == kept.0;
     app.draw();
-    // down from the last song in the first column to the effects
-    for _ in 0..jukebox::SONGS / 2 {
-        app.update(down, 1.0 / 60.0);
-    }
+    app.update(press(KeyCode::F6), 1.0 / 60.0);
+    let bound = !app.key_wait && app.look_key == KeyCode::F6;
     app.update(enter, 1.0 / 60.0);
-    let hit = app.sound_now == Some(jukebox::SONGS);
-    app.stop_cue();
-    let listed = jukebox::CUES.len();
+    app.update(Input { pause: true, ..press(KeyCode::Escape) }, 1.0 / 60.0);
+    let cancelled = !app.key_wait && app.look_key == KeyCode::F6 && app.screen == Screen::Settings;
+    // in a game it changes the look there and back, and nothing else; elsewhere it does nothing
+    let look = Input { look: true, ..Input::default() };
+    app.update(look, 1.0 / 60.0);
+    let only_play = hud::on() == kept.2;
+    let saved_game = std::mem::replace(&mut app.game, Game::new(Mode::Classic, 1, false));
+    app.start_game(Mode::Classic);
+    let before = (app.game.score, app.game.lives, app.game.level);
+    app.update(look, 0.0);
+    let there = hud::on() != kept.2;
+    app.draw();
+    let calm = app.curtain == 0.0;
+    app.update(look, 0.0);
+    app.draw();
+    let switched = only_play && there && calm && hud::on() == kept.2 && app.screen == Screen::Play && !app.paused && before == (app.game.score, app.game.lives, app.game.level);
+    app.game = saved_game;
+    app.audio.muted = muted;
+    app.look_key = kept.0;
+    app.look_picked = kept.1;
+    app.screen = Screen::Settings;
     app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
-    let back_settings = app.screen == Screen::Settings;
-    app.update(Input { pause: true, ..Input::default() }, 1.0 / 60.0);
-    let back = back_settings && app.screen == Screen::Title;
+    let back = app.screen == Screen::Title;
     app.screen = saved.0;
     app.menu = saved.1;
-    let ok = settings && lives_ok && volume && opened && hit && song && stopped && back && listed == 41;
+    let ok = settings && lives_ok && volume && refused && bound && cancelled && switched && back;
     (
-        "sound-test",
+        "settings",
         ok,
         format!(
-            "title SETTINGS opens {}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {}; MUSIC steps 75, 50, 25, OFF, 100% {}; SOUND TEST opens {}; {} songs and sounds listed; Enter plays the title song {} and stops it when chosen again {}; down reaches the effects and Enter plays one {}; Esc steps back to settings then the title {}",
-            settings, lives_ok, volume, opened, listed, song, stopped, hit, back
+            "title SETTINGS opens {settings}; starting lives 3 by default, right gives 5 then 7, a new game starts with 7, wraps back to 3 {lives_ok}; MUSIC steps 75, 50, 25, OFF, 100% {volume}; LOOK KEY refuses a key in use {refused}, takes a free one {bound}, Esc cancels {cancelled}; the key switches the look during a game and back {switched}; Esc goes back to the title {back}"
         ),
     )
 }
@@ -3291,6 +3188,10 @@ async fn game_main() {
         pause_buttons: Vec::new(),
         audio,
         look_picked: load_classic(),
+        look_key: if check_mode { lookkey::DEFAULT } else { load_look_key() },
+        key_wait: false,
+        key_taken: false,
+        loaded_look: false,
         curtain: 0.0,
         curtain_for: (Screen::Intro, 0),
         gpu: String::new(),
@@ -3310,10 +3211,6 @@ async fn game_main() {
         back_btn: Rect::new(-10.0, -10.0, 0.0, 0.0),
         scores_hl: None,
         scores_t: 0.0,
-        sound_sel: 0,
-        sound_now: None,
-        sound_t: 0.0,
-        sound_buttons: Vec::new(),
         set_sel: 0,
         updater: update::Updater::new(),
         upd_open: false,
@@ -3427,11 +3324,10 @@ async fn game_main() {
             app.world_sel = app.reached;
         } else if which == "settings" {
             app.screen = Screen::Settings;
-        } else if which == "sounds" {
-            app.screen = Screen::Sounds;
-            app.sound_sel = 1;
-            app.sound_now = Some(1);
-            app.sound_t = 2.0;
+        } else if which == "lookkey" {
+            app.screen = Screen::Settings;
+            app.set_sel = 2;
+            app.key_wait = true;
         } else if which == "entry" {
             app.entry = Some(NameEntry { mode: scores::board(1, 0), score: 12340, level: 5, letters: *b"NUA", cursor: 2 });
             app.screen = Screen::Entry;
@@ -3651,7 +3547,8 @@ async fn game_main() {
     let mut bench_part = usize::MAX;
     let mut tour = tour::ON.then(tour::Tour::new);
     loop {
-        let real_dt = get_frame_time().clamp(0.0, 0.1);
+        // (loading the other look can take a moment; Nubby doesn't lose that time)
+        let real_dt = if std::mem::take(&mut app.loaded_look) { 0.0 } else { get_frame_time().clamp(0.0, 0.1) };
         meter.tick(get_frame_time());
         // --slow lite|all (test): the new look, or all but its lightest, takes too long to draw
         if let Some(how) = &slow {
@@ -3874,7 +3771,7 @@ async fn game_main() {
                 app.game = kept;
                 let extra = {
                     let mut e = extra;
-                    e.push(sound_test_check(&mut app));
+                    e.push(settings_check(&mut app));
                     e.push(intro_help_check(&mut app));
                     e.push(achievements_check(&mut app));
                     e.push(boss_check(&mut app));

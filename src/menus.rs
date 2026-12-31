@@ -139,8 +139,8 @@ pub fn draw_intro(v: &View, t: f32) {
 }
 
 /// Draw the HOW TO PLAY screen. Returns the tappable areas: 10 + page for the
-/// page tabs, 1 for BACK.
-pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>) -> Vec<(Rect, usize)> {
+/// page tabs, 1 for BACK. `look_key` is the key that switches looks, if there is one here.
+pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>, look_key: Option<&str>) -> Vec<(Rect, usize)> {
     let sw = screen_width();
     let sh = screen_height();
     draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.01, 0.01, 0.04, 0.78));
@@ -174,7 +174,7 @@ pub fn draw_help(v: &View, tab: usize, t: f32, pad: Option<crate::pad::Brand>) -
     }
 
     match tab {
-        0 => controls_page(v, pad),
+        0 => controls_page(v, pad, look_key),
         1 => characters_page(v, t),
         2 => powerups_page(v, t),
         3 => worlds_page(v, t),
@@ -217,8 +217,8 @@ fn control_block(v: &View, top_row: f32, title: &str, edge: Color, lines: &[(&st
     top_row + h
 }
 
-fn controls_page(v: &View, pad: Option<crate::pad::Brand>) {
-    let kb = [
+fn controls_page(v: &View, pad: Option<crate::pad::Brand>, look_key: Option<&str>) {
+    let mut kb = vec![
         ("ARROWS / WASD", "MOVE NUBBY"),
         ("SPACE", "DROP A STAR TRAP"),
         ("E OR SHIFT", "SWITCH ON A SHIELD"),
@@ -226,6 +226,9 @@ fn controls_page(v: &View, pad: Option<crate::pad::Brand>) {
         ("M", "SOUND ON / OFF"),
         ("N", "NEW MAZE - RANDOM MODE"),
     ];
+    if let Some(k) = look_key {
+        kb.push((k, "SWITCH NEW / CLASSIC LOOK"));
+    }
     let touch = [("SWIPE", "MOVE NUBBY"), ("ON-SCREEN BUTTONS", "SHIELD, SOUND, PAUSE, TRAP")];
     let pad_lines = [
         ("D-PAD / LEFT STICK", "MOVE NUBBY"),
